@@ -126,6 +126,9 @@ function backend(request: IncomingMessage, response: ServerResponse, env: Record
       } else response.end();
       resolve(code ?? 1);
     });
+    // git may finish before reading the whole body (a refused push); the rest of the body then has nowhere to go.
+    child.stdin.on('error', () => undefined);
+    request.on('error', () => child.kill());
     request.pipe(child.stdin);
   });
 }
