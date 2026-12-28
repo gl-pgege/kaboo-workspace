@@ -4,8 +4,8 @@ A computer for every agent chat. Agents work in a sandbox the way a proficient e
 product's skills, and one command-line tool that calls the product's GraphQL services. Those services stay the single
 source of truth: they enforce permissions, trigger approvals and keep the records.
 
-**Status: under construction.** The package currently only reserves its entry points. The pieces below are being built
-in order. See CHANGELOG.md.
+**Status: 0.1, the first working release.** Every piece below exists and is tested; expect changes as the first
+product (EndofSzn) adopts it. See CHANGELOG.md.
 
 ## What it provides
 
