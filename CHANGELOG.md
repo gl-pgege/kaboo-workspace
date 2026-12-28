@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (2026-12-28)
+
+- **`createArtifact`** in GraphQL: a new artifact from the product's starter files (the `starterFiles` resolver option).
+
 ## 0.2.0 (2026-12-28)
 
 - **Artifacts in SQL:** `SqlArtifactStore` and `ARTIFACTS_MIGRATION` (`kw_artifact`, `kw_change_request`, `kw_version`, `kw_live`, `kw_check`) over the same query function as the workspace store.

@@ -187,7 +187,7 @@ test('the GraphQL module: generated commands for change requests, merging and go
   const sdl = `type Query { _: Boolean } type Mutation { _: Boolean }\n${ARTIFACTS_SDL}`;
   const paths = generateManifest(loadSchema(sdl), { tool: 'eos', exclude: ['_'] }).commands.map(command => command.path.join(' '));
   assert.deepEqual(paths.filter(path => /change-requests|live|artifact/.test(path)).sort(), [
-    'artifact-files save', 'artifact-versions check', 'artifacts duplicate', 'artifacts get', 'artifacts list', 'artifacts rename', 'change-requests close', 'change-requests merge', 'change-requests open', 'change-requests reopen', 'live-version', 'live-versions set',
+    'artifact-files save', 'artifact-versions check', 'artifacts create', 'artifacts duplicate', 'artifacts get', 'artifacts list', 'artifacts rename', 'change-requests close', 'change-requests merge', 'change-requests open', 'change-requests reopen', 'live-version', 'live-versions set',
   ]);
   assert.deepEqual(checkDocs(loadSchema(sdl), { exclude: ['_'] }).problems, []);
   const resolvers = artifactsResolvers({ artifacts, store: artifacts.options.store, ownerOf: () => 'store-1', userOf: () => 'ann', can: action => action !== 'override', gitUrl: id => `https://git.example/${id}.git` });
@@ -239,6 +239,7 @@ test('the GraphQL module: files, diffs, saving edits into a new change request, 
     userOf: () => 'ann',
     gitUrl: id => `https://git.example/${id}.git`,
     previewUrl: (_, commit) => `https://preview.example/${commit.slice(0, 7)}/`,
+    starterFiles: async () => ({ 'app.txt': 'starter\n' }),
   });
   const flat = Object.fromEntries(Object.entries({ ...resolvers.Query, ...resolvers.Mutation }).map(([key, fn]) => [key, (args, context) => fn(null, args, context)]));
   const ask = source => graphql({ schema: buildSchema(sdl), source, rootValue: flat, contextValue: {} }).then(result => JSON.parse(JSON.stringify(result)));
@@ -252,6 +253,8 @@ test('the GraphQL module: files, diffs, saving edits into a new change request, 
   assert.deepEqual(read.data.artifact.files, [{ path: 'app.txt', size: 4 }]);
   assert.equal(read.data.artifact.file, 'two\n');
   assert.deepEqual(read.data.artifact.diff, [{ path: 'app.txt', status: 'M' }]);
+  const created = await ask('mutation { createArtifact(name: "Fresh") { name versions { number } files { path } } }');
+  assert.deepEqual(created.data.createArtifact, { name: 'Fresh', versions: [{ number: 1 }], files: [{ path: 'app.txt', size: undefined }].map(({ path }) => ({ path })) });
   const checked = await ask(`mutation { checkArtifactVersion(artifactId: "${mine.id}", version: 1) { name status overridable } }`);
   assert.deepEqual(checked.data.checkArtifactVersion.map(item => item.name), ['page checks', 'security scan']);
 });

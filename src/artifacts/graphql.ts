@@ -137,6 +137,8 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
     reopenChangeRequest("The artifact's id." artifactId: ID!, "The change request's number." number: Int!): ChangeRequest!
     "Put a version live (past the live checks). An older version is a rollback; another artifact's version switches."
     setLiveVersion("The artifact's id." artifactId: ID!, "The version number." version: Int!, "Publish past failed checks that allow it; false when left out." override: Boolean = false): LiveVersion!
+    "Start a new artifact from the product's starter files, as its v1."
+    createArtifact("The new artifact's name." name: String!): Artifact!
     "Copy an artifact's latest version into a new artifact."
     duplicateArtifact("The artifact to copy." artifactId: ID!, "The new artifact's name." name: String!): Artifact!
     "Rename an artifact."
@@ -161,6 +163,8 @@ export interface ArtifactsResolverOptions<Context> {
   can?(action: ArtifactAction, context: Context): boolean | Promise<boolean>;
   /** The public git address of an artifact's repository. */
   gitUrl(artifactId: string): string;
+  /** The files a new artifact starts with (EndofSzn: the storefront template). Without it, createArtifact refuses. */
+  starterFiles?(context: Context): Promise<Record<string, string | Buffer>>;
   /** Where a commit's preview is, once built (the product's buildPreview hook made it); null otherwise. */
   previewUrl?(artifact: ArtifactRecord, commit: string): string | null | Promise<string | null>;
 }
@@ -261,6 +265,13 @@ export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Co
         const found = await mine(args.artifactId, context);
         const { live } = await artifacts.setLive(args.artifactId, args.version, options.userOf(context), { override: Boolean(args.override) });
         return { ...live, artifact: artifact(found), setAt: date(live.setAt) };
+      },
+      createArtifact: async (_: unknown, args: { name: string }, context: Context) => {
+        await allow('change', context);
+        if (!options.starterFiles) throw new ArtifactError('New artifacts come only from duplicating here', 'state');
+        const name = args.name.trim().slice(0, 100);
+        if (!name) throw new ArtifactError('A name is required', 'empty');
+        return artifact(await artifacts.create(options.ownerOf(context), name, await options.starterFiles(context), options.userOf(context)));
       },
       renameArtifact: async (_: unknown, args: { artifactId: string; name: string }, context: Context) => {
         await allow('change', context);
