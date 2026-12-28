@@ -69,6 +69,9 @@ test('syncing writes the skills once, read-only, and again only when they change
   const count = written.length;
   assert.equal((await syncSkills(sandbox, library, { audience: 'merchant' })).changed, false);
   assert.equal(written.length, count);
+  // The same, from a bundle another service sent.
+  assert.equal((await syncSkills(sandbox, library.bundle('merchant'))).changed, false);
+  assert.equal((await syncSkills(sandbox, { version: 'other', files: [{ path: 'x/SKILL.md', data: Buffer.from('x') }] })).changed, true);
 });
 
 test('the GraphQL module lists, searches, shows and records uses, by audience', async () => {

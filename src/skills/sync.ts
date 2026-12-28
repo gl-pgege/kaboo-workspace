@@ -7,9 +7,18 @@ import type { SkillLibrary } from './library';
  * skills changed since the last sync (a version file records what's there), so calling it before every command is
  * cheap. Skills that were removed disappear.
  */
-export async function syncSkills(sandbox: Sandbox, library: SkillLibrary, options: { audience?: string; folder?: string } = {}): Promise<{ changed: boolean; version: string }> {
+export interface SkillBundle {
+  files: Array<{ path: string; data: Buffer }>;
+  version: string;
+}
+
+/**
+ * The skills come from a local `SkillLibrary` (with an audience), or as a bundle another service sent
+ * (`SkillLibrary.bundle(audience)`, or the same shape over HTTP with base64 data decoded to Buffers).
+ */
+export async function syncSkills(sandbox: Sandbox, source: SkillLibrary | SkillBundle, options: { audience?: string; folder?: string } = {}): Promise<{ changed: boolean; version: string }> {
   const folder = options.folder ?? '/skills';
-  const { files, version } = library.bundle(options.audience);
+  const { files, version } = 'bundle' in source ? source.bundle(options.audience) : source;
   const marker = posix.join(folder, '.version');
   const current = (await sandbox.readFile(marker))?.toString('utf8').trim();
   if (current === version) return { changed: false, version };
