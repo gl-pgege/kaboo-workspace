@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { git, gitBytes, PRE_RECEIVE } from './git';
 import type { ArtifactRecord, ArtifactStore, ChangeRequestRecord, CheckItem, CheckRecord, LiveRecord, VersionRecord } from './store';
 
@@ -57,6 +57,8 @@ export class Artifacts {
 
   constructor(private readonly options: ArtifactsOptions) {
     this.maxOpen = options.maxOpen ?? 20;
+    // Git runs from scratch folders too, so the repositories' root must not depend on the working directory.
+    this.options = { ...options, root: resolve(options.root) };
   }
 
   repoPath(artifactId: string): string {

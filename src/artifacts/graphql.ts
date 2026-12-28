@@ -60,6 +60,8 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
     createdAt: String!
     "Check results kept for this version at a tier (merge or live); empty when they haven't run."
     checks("merge or live." tier: String!): [CheckResult!]!
+    "Where this version can be previewed; null before a preview is built."
+    previewUrl: String
   }
 
   "A piece of work on its own branch, merged into main as one version."
@@ -185,6 +187,11 @@ export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Co
     ...item,
     createdAt: date(item.createdAt),
     checks: async ({ tier }: { tier: string }) => ((await artifacts.checks(item.artifactId, item.commit, tier as CheckTier))?.items ?? []).map(check),
+    previewUrl: async () => {
+      if (!options.previewUrl) return null;
+      const found = await store.getArtifact(item.artifactId);
+      return found ? options.previewUrl(found, item.commit) : null;
+    },
   });
   const cr = (item: ChangeRequestRecord) => {
     const head = () => artifacts.resolve(item.artifactId, `cr/${item.number}`);
