@@ -3,7 +3,7 @@
  * command, a record per run, whole-run approval for commands that change data, and pictures the agent `view`s.
  */
 export { VERSION } from '../version';
-export { Workspace, type Limits, type Picture, type RunContext, type RunResult, type TokenOwner, type WorkspaceOptions } from './workspace';
+export { Workspace, type Limits, type Picture, type RunContext, type RunResult, type RunTimings, type TokenOwner, type WorkspaceOptions } from './workspace';
 export type { CreateOptions, ExecOptions, ExecResult, Sandbox, SandboxProvider } from './sandbox';
 export { DockerProvider, type DockerOptions } from './providers/docker';
 export { E2BProvider, type E2BOptions } from './providers/e2b';

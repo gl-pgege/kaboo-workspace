@@ -59,11 +59,29 @@ export interface Picture {
   data: string;
 }
 
-export type RunResult =
+/**
+ * Where a run's time went, in milliseconds: getting the computer (`cold` when it had to be created and prepared),
+ * reading the command, the product's records, refreshing the computer, the command itself, and collecting its output
+ * and pictures.
+ */
+export interface RunTimings {
+  computer: number;
+  cold: boolean;
+  analyse: number;
+  records: number;
+  refresh?: number;
+  exec?: number;
+  collect?: number;
+  total: number;
+}
+
+type RunOutcome =
   | { kind: 'approval'; reply: { kaboo_approval: Record<string, unknown> }; card: ScriptCard; label: string }
   | { kind: 'refused'; message: string; label: string }
   | { kind: 'declined'; message: string; label: string }
   | { kind: 'done'; exitCode: number; timedOut: boolean; output: string; trimmed: boolean; pictures: Picture[]; notes: string[]; skills: string[]; label: string };
+
+export type RunResult = RunOutcome & { timings: RunTimings };
 
 /** What a product's service learns from a command token: who the call acts for, and whether it may change data. */
 export interface TokenOwner {
@@ -96,13 +114,17 @@ export class Workspace {
 
   /** The chat's computer: found, resumed, or created and prepared. */
   async computer(context: RunContext): Promise<Sandbox> {
+    return (await this.computerOf(context)).sandbox;
+  }
+
+  private async computerOf(context: RunContext): Promise<{ sandbox: Sandbox; cold: boolean }> {
     const { provider, store } = this.options;
     const record = await store.getComputer(context.chat);
     if (record && record.provider === provider.name) {
       const sandbox = await provider.connect(record.sandboxId);
       if (sandbox) {
         await store.putComputer({ ...record, lastUsedAt: new Date() });
-        return sandbox;
+        return { sandbox, cold: false };
       }
     }
     const sandbox = await provider.create({ key: context.chat, env: { KABOO_WORKSPACE_API: this.options.api, ...(this.options.manifestPath ? { KABOO_WORKSPACE_MANIFEST: this.options.manifestPath } : {}) } });
@@ -110,7 +132,7 @@ export class Workspace {
     await this.options.prepare?.(sandbox, context);
     const now = new Date();
     await store.putComputer({ key: context.chat, provider: provider.name, sandboxId: sandbox.id, createdAt: now, lastUsedAt: now });
-    return sandbox;
+    return { sandbox, cold: true };
   }
 
   /**
@@ -118,9 +140,26 @@ export class Workspace {
    * runs (or reports the decline) instead of asking again.
    */
   async run(context: RunContext, command: string, onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void): Promise<RunResult> {
+    const started = performance.now();
+    const marks: Partial<RunTimings> = {};
+    const outcome = await this.runTimed(context, command, marks, onOutput);
+    return { ...outcome, timings: { computer: 0, cold: false, analyse: 0, records: 0, ...marks, total: Math.round(performance.now() - started) } };
+  }
+
+  private async runTimed(context: RunContext, command: string, marks: Partial<RunTimings>, onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void): Promise<RunOutcome> {
     const { store } = this.options;
-    const sandbox = await this.computer(context);
+    let mark = performance.now();
+    const lap = () => {
+      const now = performance.now();
+      const elapsed = Math.round(now - mark);
+      mark = now;
+      return elapsed;
+    };
+    const { sandbox, cold } = await this.computerOf(context);
+    marks.computer = lap();
+    marks.cold = cold;
     const analysis = await this.analyse(sandbox, command);
+    marks.analyse = lap();
     const label = stepLabel(analysis);
     if (analysis.unresolved.length) {
       return { kind: 'refused', label, message: `Not run: every ${this.tools[0]} call must be written literally so it can be checked first.\n${analysis.unresolved.map(line => `- ${line}`).join('\n')}` };
@@ -158,7 +197,8 @@ export class Workspace {
       record = this.newRecord(id, context, command, scriptHash, changesStore, 'approved');
       await store.createScriptRun(record);
     }
-    return this.execute(sandbox, context, record, command, analysis, label, onOutput);
+    marks.records = lap();
+    return this.execute(sandbox, context, record, command, analysis, label, marks, onOutput);
   }
 
   /** For the product's API: whose call a command token carries, while its command runs. */
@@ -183,14 +223,31 @@ export class Workspace {
     return { id, toolCall: context.toolCall, chat: context.chat, run: context.run, actingFor: context.actingFor, command, scriptHash, changesStore, status, approvalId, createdAt: new Date() };
   }
 
-  private async execute(sandbox: Sandbox, context: RunContext, record: ScriptRunRecord, command: string, analysis: Analysis, label: string, onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void): Promise<RunResult> {
+  private async execute(
+    sandbox: Sandbox,
+    context: RunContext,
+    record: ScriptRunRecord,
+    command: string,
+    analysis: Analysis,
+    label: string,
+    marks: Partial<RunTimings>,
+    onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void,
+  ): Promise<RunOutcome> {
     const { store } = this.options;
+    let mark = performance.now();
+    const lap = () => {
+      const now = performance.now();
+      const elapsed = Math.round(now - mark);
+      mark = now;
+      return elapsed;
+    };
     const token = newToken();
     const viewList = `/tmp/kaboo-workspace-view-${record.id}`;
     await store.updateScriptRun(record.id, { status: 'running', tokenHash: sha256(token) });
     let result;
     try {
       await this.options.refresh?.(sandbox, context);
+      marks.refresh = lap();
       result = await sandbox.exec(command, {
         cwd: this.home,
         timeoutMs: this.limits.timeoutMs,
@@ -202,6 +259,7 @@ export class Workspace {
           ...(this.options.manifestPath ? { KABOO_WORKSPACE_MANIFEST: this.options.manifestPath } : {}),
         },
       });
+      marks.exec = lap();
     } finally {
       await store.updateScriptRun(record.id, { status: 'finished', tokenHash: undefined, finishedAt: new Date() });
     }
@@ -211,6 +269,7 @@ export class Workspace {
     const { pictures, notes } = await this.pictures(sandbox, viewList);
     if (trimmed) notes.push(`(output trimmed: the start and end are shown; all of it is in ~/work/.last-output)`);
     if (analysis.skills.length) await this.options.onSkillsRead?.(analysis.skills, context);
+    marks.collect = lap();
     return { kind: 'done', exitCode: result.exitCode, timedOut: result.timedOut, output: text, trimmed, pictures, notes, skills: analysis.skills, label };
   }
 

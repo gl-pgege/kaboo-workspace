@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5 (2026-12-28)
+
+- **Run timings:** every `sandbox_run` result carries `timings` (milliseconds for getting the computer, with `cold` when it was created, reading the command, records, refreshing, the command and collecting output), so products can see where time goes.
+
 ## 0.2.4 (2026-12-28)
 
 - **`… | view` with a slow command before it** (a screenshot): `view` reads stdin as it arrives instead of all at once, which failed with EAGAIN on a pipe that wasn't ready; a closed pipe ends the toolkit's output quietly instead of crashing with EPIPE.

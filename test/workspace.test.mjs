@@ -154,8 +154,12 @@ test('one computer per chat, kept between commands', async () => {
   await workspace.run(context('t2'), 'echo kept > work/note.txt');
   const result = await workspace.run(context('t3'), 'cat work/note.txt');
   assert.equal(result.output, 'kept');
+  assert.equal(result.timings.cold, false, 'the second command finds the computer');
+  for (const stage of ['computer', 'analyse', 'records', 'refresh', 'exec', 'collect']) assert.ok(result.timings[stage] >= 0, stage);
+  assert.ok(result.timings.total >= result.timings.exec);
   const other = await workspace.run(context('t4', 'chat-2'), 'ls work');
   assert.equal(other.output, '');
+  assert.equal(other.timings.cold, true, 'a new chat makes its computer');
 });
 
 test('a script that changes data asks first, as one card, and runs once approved', async () => {
