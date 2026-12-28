@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-12-28)
+
+- **Skills:** `Skill.metadata` keeps the frontmatter's `metadata` as written, for a product's own fields (a display title, say).
+
 ## 0.1.0 (2026-12-28)
 
 - **Manifest:** `kaboo-workspace manifest` turns a GraphQL schema (SDL, so directives count: `@effect`, `@upload`, `@download`) plus an overlay into a command manifest: deterministic command words from operation names (`updateProducts` → `products update-many`, `assignAssetsToChannel` → `assets assign-to-channel`), flags with types and defaults, default selections, paging and downloads. `kaboo-workspace docs-check` fails on undocumented operations, arguments and input fields.
