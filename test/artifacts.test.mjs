@@ -91,8 +91,10 @@ test('a change request: push work, checks recorded, merged as one squashed versi
   writeFileSync(join(dir, 'hero.txt'), 'hero\n');
   await sh(dir, 'add', '.');
   await sh(dir, 'commit', '-qm', 'wip 2');
+  const pushedBefore = pushes.length;
   await sh(dir, 'push', '-q', 'origin', cr.branch);
-  await new Promise(resolve => setTimeout(resolve, 300));
+  // Push processing (checks, preview) runs after git answers: wait for it rather than for a fixed time.
+  for (let waited = 0; pushes.length === pushedBefore && waited < 20_000; waited += 50) await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(pushes.at(-1).changeRequest.number, 1);
   assert.deepEqual(pushes.at(-1).checks.map(item => item.name), ['types']);
   const outcome = await artifacts.merge(artifact.id, 1, 'ann');

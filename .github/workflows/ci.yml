@@ -21,6 +21,14 @@ jobs:
       - run: yarn build
       - run: yarn typecheck
       - run: yarn lint
-      - run: yarn test
+      # Failing test lines become annotations, readable from the API without signing in to the run's logs.
+      - name: yarn test
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! yarn test 2>&1 | tee test-output.txt; then
+            grep -E "✖|AssertionError|Error:|actual:|expected:" test-output.txt | head -40 | while IFS= read -r line; do echo "::error::${line}"; done
+            exit 1
+          fi
       - run: yarn build:toolkit
       - run: npm pack --dry-run
