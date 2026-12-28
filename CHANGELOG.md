@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (2026-12-28)
+
+- **Artifacts in SQL:** `SqlArtifactStore` and `ARTIFACTS_MIGRATION` (`kw_artifact`, `kw_change_request`, `kw_version`, `kw_live`, `kw_check`) over the same query function as the workspace store.
+- **Reading artifacts:** `resolve` (`main`, `v<n>`, `cr/<n>` or a commit), `tree`, `file`, `diff`; in GraphQL `Artifact.files`, `file`, `diff`, `ArtifactVersion.checks`, and `ChangeRequest.head`, `checks` and `previewUrl` (from a new `previewUrl` resolver option).
+- **Edits from the product:** `commitFiles` saves files to an open change request as one commit, checked like a push; `saveArtifactFiles` in GraphQL opens a change request for them when none is given. `rename`/`renameArtifact`; `liveChecks`/`checkArtifactVersion` run the live checks without publishing.
+
 ## 0.1.8 (2026-12-28)
 
 - **Union results:** commands whose result is a union get a fragment per member; `--fields` applies to the result type, and an errors-as-data member (one with `errorCode` and `message`) prints `CODE: message` and exits 1.

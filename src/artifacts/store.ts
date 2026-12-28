@@ -75,6 +75,7 @@ export interface ArtifactStore {
   createArtifact(record: ArtifactRecord): Promise<void>;
   getArtifact(id: string): Promise<ArtifactRecord | null>;
   artifacts(owner: string): Promise<ArtifactRecord[]>;
+  renameArtifact(id: string, name: string): Promise<void>;
 
   createChangeRequest(record: ChangeRequestRecord): Promise<void>;
   updateChangeRequest(id: string, patch: Partial<ChangeRequestRecord>): Promise<void>;
@@ -108,6 +109,10 @@ export class MemoryArtifactStore implements ArtifactStore {
   }
   async artifacts(owner: string) {
     return [...this.artifactsById.values()].filter(item => item.owner === owner);
+  }
+  async renameArtifact(id: string, name: string) {
+    const artifact = this.artifactsById.get(id);
+    if (artifact) this.artifactsById.set(id, { ...artifact, name });
   }
   async createChangeRequest(record: ChangeRequestRecord) {
     this.crs.set(record.id, { ...record });

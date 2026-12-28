@@ -1,4 +1,4 @@
-import { ArtifactError, type Artifacts } from './service';
+import { ArtifactError, type Artifacts, type CheckTier } from './service';
 import type { ArtifactRecord, ArtifactStore, ChangeRequestRecord, VersionRecord } from './store';
 
 /**
@@ -19,6 +19,34 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
     changeRequests("Only those with this status: open, merged or closed; all when left out." status: String): [ChangeRequest!]!
     "The repository address for git clone (with the command token as the password)."
     gitUrl: String!
+    "The files at a revision (main, v<number>, cr/<number> or a commit), with their sizes in bytes."
+    files("main, v<number>, cr/<number> or a commit; main when left out." revision: String = "main"): [ArtifactFile!]!
+    "One file's text at a revision; null when it isn't there or isn't text."
+    file("main, v<number>, cr/<number> or a commit." revision: String = "main", "The file's path in the repository." path: String!): String
+    "What changed between two revisions."
+    diff("The older revision." from: String!, "The newer revision." to: String!): [FileChange!]!
+  }
+
+  "A file in an artifact's repository."
+  type ArtifactFile {
+    path: String!
+    "Its size in bytes."
+    size: Int!
+  }
+
+  "A file that changed between two revisions."
+  type FileChange {
+    path: String!
+    "A (added), M (modified), D (deleted) or R (renamed)."
+    status: String!
+  }
+
+  "A file to save: its new text, or null to delete it."
+  input ArtifactFileInput {
+    "The file's path in the repository."
+    path: String!
+    "Its new content; null deletes the file."
+    content: String
   }
 
   "A version: one merged change request on the artifact's main."
@@ -30,6 +58,8 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
     changeRequest: Int
     author: String!
     createdAt: String!
+    "Check results kept for this version at a tier (merge or live); empty when they haven't run."
+    checks("merge or live." tier: String!): [CheckResult!]!
   }
 
   "A piece of work on its own branch, merged into main as one version."
@@ -45,6 +75,12 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
     mergedVersion: Int
     createdAt: String!
     updatedAt: String!
+    "The latest commit on its branch."
+    head: String!
+    "The push checks on its latest commit; empty when they haven't run."
+    checks: [CheckResult!]!
+    "Where its latest push can be previewed; null before a preview is built."
+    previewUrl: String
   }
 
   "One check's result."
@@ -103,6 +139,12 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
     setLiveVersion("The artifact's id." artifactId: ID!, "The version number." version: Int!, "Publish past failed checks that allow it; false when left out." override: Boolean = false): LiveVersion!
     "Copy an artifact's latest version into a new artifact."
     duplicateArtifact("The artifact to copy." artifactId: ID!, "The new artifact's name." name: String!): Artifact!
+    "Rename an artifact."
+    renameArtifact("The artifact's id." artifactId: ID!, "Its new name." name: String!): Artifact!
+    "Save files to a change request (a person's edits): one commit, checked like a push. Without a change request number, opens a new one titled with the message."
+    saveArtifactFiles("The artifact's id." artifactId: ID!, "The open change request to save to; a new one when left out." changeRequest: Int, "What the edit is, in a few words." message: String!, "The files to save or delete." files: [ArtifactFileInput!]!): ChangeRequest!
+    "Run the live checks on a version without publishing it: what publishing it would find."
+    checkArtifactVersion("The artifact's id." artifactId: ID!, "The version number." version: Int!): [CheckResult!]!
   }
 `;
 
@@ -119,6 +161,8 @@ export interface ArtifactsResolverOptions<Context> {
   can?(action: ArtifactAction, context: Context): boolean | Promise<boolean>;
   /** The public git address of an artifact's repository. */
   gitUrl(artifactId: string): string;
+  /** Where a commit's preview is, once built (the product's buildPreview hook made it); null otherwise. */
+  previewUrl?(artifact: ArtifactRecord, commit: string): string | null | Promise<string | null>;
 }
 
 export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Context>) {
@@ -132,18 +176,42 @@ export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Co
     return artifact;
   };
   const date = (value: Date) => value.toISOString();
-  const version = (item: VersionRecord) => ({ ...item, createdAt: date(item.createdAt) });
-  const cr = (item: ChangeRequestRecord) => ({ ...item, createdAt: date(item.createdAt), updatedAt: date(item.updatedAt) });
+  const check = (item: { name: string; status: string; message?: string; blocks: boolean; overridable?: boolean }) => ({ ...item, overridable: Boolean(item.overridable) });
+  const version = (item: VersionRecord) => ({
+    ...item,
+    createdAt: date(item.createdAt),
+    checks: async ({ tier }: { tier: string }) => ((await artifacts.checks(item.artifactId, item.commit, tier as CheckTier))?.items ?? []).map(check),
+  });
+  const cr = (item: ChangeRequestRecord) => {
+    const head = () => artifacts.resolve(item.artifactId, `cr/${item.number}`);
+    return {
+      ...item,
+      createdAt: date(item.createdAt),
+      updatedAt: date(item.updatedAt),
+      head,
+      checks: async () => ((await artifacts.checks(item.artifactId, await head(), 'push'))?.items ?? []).map(check),
+      previewUrl: async () => {
+        if (!options.previewUrl) return null;
+        const found = await store.getArtifact(item.artifactId);
+        return found ? options.previewUrl(found, await head()) : null;
+      },
+    };
+  };
   const artifact = (item: ArtifactRecord) => ({
     ...item,
     gitUrl: options.gitUrl(item.id),
+    files: ({ revision }: { revision?: string | null }) => artifacts.tree(item.id, revision ?? 'main'),
+    file: async ({ revision, path }: { revision?: string | null; path: string }) => {
+      const bytes = await artifacts.file(item.id, revision ?? 'main', path);
+      return bytes && !bytes.subarray(0, 8000).includes(0) ? bytes.toString('utf8') : null;
+    },
+    diff: ({ from, to }: { from: string; to: string }) => artifacts.diff(item.id, from, to),
     versions: async () => (await artifacts.versions(item.id)).map(version),
     changeRequests: async ({ status }: { status?: string | null }) => {
       const list = await artifacts.changeRequests(item.id, (status ?? undefined) as ChangeRequestRecord['status'] | undefined);
       return list.sort((a, b) => Number(b.status === 'open') - Number(a.status === 'open') || b.number - a.number).map(cr);
     },
   });
-  const check = (item: { name: string; status: string; message?: string; blocks: boolean; overridable?: boolean }) => ({ ...item, overridable: Boolean(item.overridable) });
 
   return {
     Query: {
@@ -193,6 +261,28 @@ export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Co
         const found = await mine(args.artifactId, context);
         const { live } = await artifacts.setLive(args.artifactId, args.version, options.userOf(context), { override: Boolean(args.override) });
         return { ...live, artifact: artifact(found), setAt: date(live.setAt) };
+      },
+      renameArtifact: async (_: unknown, args: { artifactId: string; name: string }, context: Context) => {
+        await allow('change', context);
+        await mine(args.artifactId, context);
+        return artifact(await artifacts.rename(args.artifactId, args.name));
+      },
+      saveArtifactFiles: async (
+        _: unknown,
+        args: { artifactId: string; changeRequest?: number | null; message: string; files: Array<{ path: string; content?: string | null }> },
+        context: Context,
+      ) => {
+        await allow('change', context);
+        await mine(args.artifactId, context);
+        const user = options.userOf(context);
+        const number = args.changeRequest ?? (await artifacts.openChangeRequest(args.artifactId, args.message, user)).number;
+        await artifacts.commitFiles(args.artifactId, number, args.files.map(file => ({ path: file.path, content: file.content ?? null })), args.message, user);
+        return cr((await store.getChangeRequest(args.artifactId, number))!);
+      },
+      checkArtifactVersion: async (_: unknown, args: { artifactId: string; version: number }, context: Context) => {
+        await allow('read', context);
+        await mine(args.artifactId, context);
+        return (await artifacts.liveChecks(args.artifactId, args.version)).map(check);
       },
       duplicateArtifact: async (_: unknown, args: { artifactId: string; name: string }, context: Context) => {
         await allow('change', context);

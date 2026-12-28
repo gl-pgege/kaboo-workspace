@@ -27,6 +27,21 @@ export function git(args: string[], options: { cwd?: string; env?: Record<string
   });
 }
 
+/** Runs git and returns its output as bytes (file contents, which may not be text). */
+export function gitBytes(args: string[], cwd: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    const chunks: Buffer[] = [];
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+    child.stderr.on('data', chunk => (stderr += chunk));
+    child.on('error', reject);
+    child.on('close', code => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`git ${args[0]} failed: ${stderr.trim()}`))));
+    child.stdin.on('error', () => undefined);
+    child.stdin.end();
+  });
+}
+
 /**
  * The pre-receive hook every repository gets. It enforces the rules for pushes from computers, whatever they run:
  *

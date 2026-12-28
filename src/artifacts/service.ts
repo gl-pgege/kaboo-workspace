@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
-import { git, PRE_RECEIVE } from './git';
+import { git, gitBytes, PRE_RECEIVE } from './git';
 import type { ArtifactRecord, ArtifactStore, ChangeRequestRecord, CheckItem, CheckRecord, LiveRecord, VersionRecord } from './store';
 
 /** The tiers checks run at: every push to a change request, the merge queue, and going live. */
@@ -109,6 +109,130 @@ export class Artifacts {
       const out: Record<string, Buffer> = {};
       for (const path of await walk(dir)) out[relative(dir, path).split(sep).join('/')] = await readFile(path);
       return out;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * A revision as a commit: `main`, `v3` (a version), `cr/3` (a change request's latest push, open or closed), or a
+   * commit hash.
+   */
+  async resolve(artifactId: string, revision: string): Promise<string> {
+    const repo = this.repoPath(artifactId);
+    const version = /^v(\d+)$/.exec(revision);
+    if (version) {
+      const found = await this.options.store.getVersion(artifactId, Number(version[1]));
+      if (!found) throw new ArtifactError(`No ${revision}`, 'not-found');
+      return found.commit;
+    }
+    const cr = /^cr\/(\d+)$/.exec(revision);
+    if (cr) {
+      const found = await this.changeRequest(artifactId, Number(cr[1]));
+      if (found.status === 'merged') return (await this.options.store.getVersion(artifactId, found.mergedVersion!))!.commit;
+      const ref = found.status === 'closed' ? `refs/kaboo-workspace/closed/${found.number}` : `refs/heads/${found.branch}`;
+      return (await git(['rev-parse', ref], { cwd: repo })).trim();
+    }
+    if (revision === 'main' || /^[0-9a-f]{7,40}$/.test(revision)) {
+      try {
+        return (await git(['rev-parse', '--verify', `${revision === 'main' ? 'refs/heads/main' : revision}^{commit}`], { cwd: repo })).trim();
+      } catch {
+        throw new ArtifactError(`No revision ${revision}`, 'not-found');
+      }
+    }
+    throw new ArtifactError(`${revision} isn't a revision: use main, v<number>, cr/<number> or a commit`, 'not-found');
+  }
+
+  /** The files at a revision, with their sizes, without checking them out. */
+  async tree(artifactId: string, revision: string): Promise<Array<{ path: string; size: number }>> {
+    const commit = await this.resolve(artifactId, revision);
+    const listing = await git(['ls-tree', '-r', '-l', commit], { cwd: this.repoPath(artifactId) });
+    return listing
+      .split('\n')
+      .filter(Boolean)
+      .map(line => {
+        const [meta, path] = line.split('\t');
+        return { path, size: Number(meta.trim().split(/\s+/)[3]) || 0 };
+      });
+  }
+
+  /** One file at a revision, or null when it isn't there. */
+  async file(artifactId: string, revision: string, path: string): Promise<Buffer | null> {
+    const commit = await this.resolve(artifactId, revision);
+    try {
+      return await gitBytes(['show', `${commit}:${path.replace(/^\/+/, '')}`], this.repoPath(artifactId));
+    } catch {
+      return null;
+    }
+  }
+
+  /** What changed between two revisions: each file added (A), modified (M), deleted (D) or renamed (R). */
+  async diff(artifactId: string, from: string, to: string): Promise<Array<{ path: string; status: string }>> {
+    const [a, b] = [await this.resolve(artifactId, from), await this.resolve(artifactId, to)];
+    const out = await git(['diff', '--name-status', '-M', a, b], { cwd: this.repoPath(artifactId) });
+    return out
+      .split('\n')
+      .filter(Boolean)
+      .map(line => {
+        const parts = line.split('\t');
+        return { status: parts[0][0], path: parts[parts.length - 1] };
+      });
+  }
+
+  async rename(artifactId: string, name: string): Promise<ArtifactRecord> {
+    const artifact = await this.artifact(artifactId);
+    const trimmed = name.trim().slice(0, 100);
+    if (!trimmed) throw new ArtifactError('A name is required', 'empty');
+    await this.options.store.renameArtifact(artifactId, trimmed);
+    return { ...artifact, name: trimmed };
+  }
+
+  /**
+   * Commits changes to an open change request from outside git (a person's edits in the product): each path gets its
+   * new content, or is deleted when it is null. Runs like a push (its checks and preview) and returns the commit.
+   */
+  async commitFiles(artifactId: string, number: number, changes: Array<{ path: string; content: string | Buffer | null }>, message: string, author: string) {
+    const commit = await this.serial(artifactId, async () => {
+      const cr = await this.changeRequest(artifactId, number);
+      if (cr.status !== 'open') throw new ArtifactError(`cr/${number} is ${cr.status}`, 'state');
+      if (!changes.length) throw new ArtifactError('Nothing to save', 'empty');
+      const refused = this.options.refusedExtensions ?? [];
+      const repo = this.repoPath(artifactId);
+      const dir = await this.scratch();
+      try {
+        await git(['clone', '-q', '--no-hardlinks', '--branch', cr.branch, repo, dir]);
+        for (const change of changes) {
+          const path = change.path.replace(/^\/+/, '');
+          if (!path || path.split('/').includes('..') || path.startsWith('.git/') || path === '.git') throw new ArtifactError(`${change.path} isn't a file path in the repository`, 'state');
+          if (refused.some(extension => path.toLowerCase().endsWith(`.${extension.toLowerCase()}`))) throw new ArtifactError(`${path} can't be in this repository`, 'state');
+          const target = join(dir, path);
+          if (change.content === null) await rm(target, { force: true });
+          else {
+            await mkdir(dirname(target), { recursive: true });
+            await writeFile(target, change.content);
+          }
+        }
+        await git(['add', '-A'], { cwd: dir });
+        if (!(await git(['status', '--porcelain'], { cwd: dir })).trim()) throw new ArtifactError('Those changes are already saved', 'empty');
+        await git(['commit', '-q', '-m', message.trim().slice(0, 200) || 'Edits'], { cwd: dir, env: authorEnv(author) });
+        await git(['push', '-q', 'origin', `HEAD:refs/heads/${cr.branch}`], { cwd: dir });
+        return (await git(['rev-parse', 'HEAD'], { cwd: dir })).trim();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+    const pushed = await this.pushed(artifactId, (await this.changeRequest(artifactId, number)).branch);
+    return { commit, checks: pushed?.checks ?? [] };
+  }
+
+  /** The live checks on a version without publishing it (what Publish will find), kept per commit. */
+  async liveChecks(artifactId: string, versionNumber: number): Promise<CheckItem[]> {
+    const artifact = await this.artifact(artifactId);
+    const version = await this.options.store.getVersion(artifactId, versionNumber);
+    if (!version) throw new ArtifactError(`${artifact.name} has no v${versionNumber}`, 'not-found');
+    const dir = await this.checkout(artifactId, version.commit);
+    try {
+      return await this.runChecks('live', artifact, version.commit, dir);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

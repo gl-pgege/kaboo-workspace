@@ -187,7 +187,7 @@ test('the GraphQL module: generated commands for change requests, merging and go
   const sdl = `type Query { _: Boolean } type Mutation { _: Boolean }\n${ARTIFACTS_SDL}`;
   const paths = generateManifest(loadSchema(sdl), { tool: 'eos', exclude: ['_'] }).commands.map(command => command.path.join(' '));
   assert.deepEqual(paths.filter(path => /change-requests|live|artifact/.test(path)).sort(), [
-    'artifacts duplicate', 'artifacts get', 'artifacts list', 'change-requests close', 'change-requests merge', 'change-requests open', 'change-requests reopen', 'live-version', 'live-versions set',
+    'artifact-files save', 'artifact-versions check', 'artifacts duplicate', 'artifacts get', 'artifacts list', 'artifacts rename', 'change-requests close', 'change-requests merge', 'change-requests open', 'change-requests reopen', 'live-version', 'live-versions set',
   ]);
   assert.deepEqual(checkDocs(loadSchema(sdl), { exclude: ['_'] }).problems, []);
   const resolvers = artifactsResolvers({ artifacts, store: artifacts.options.store, ownerOf: () => 'store-1', userOf: () => 'ann', can: action => action !== 'override', gitUrl: id => `https://git.example/${id}.git` });
@@ -202,4 +202,56 @@ test('the GraphQL module: generated commands for change requests, merging and go
   const refused = await ask(`mutation { setLiveVersion(artifactId: "${artifact.id}", version: 1, override: true) { version } }`);
   assert.match(refused.errors[0].message, /publish past failed checks/);
   assert.equal((await ask('{ artifact(id: "nope") { name } }')).data.artifact, null);
+});
+
+test('files, trees and diffs at any revision; saved edits commit to a change request like a push', async () => {
+  const mine = await artifacts.create('store-2', 'edits', { 'app.txt': 'one\n', 'docs/a.md': 'A\n' }, 'ann');
+  const cr = await artifacts.openChangeRequest(mine.id, 'Edit the text', 'ann');
+  const saved = await artifacts.commitFiles(mine.id, cr.number, [{ path: 'app.txt', content: 'two\n' }, { path: 'docs/a.md', content: null }, { path: 'new.txt', content: 'n\n' }], 'Edit the text', 'ann');
+  assert.match(saved.commit, /^[0-9a-f]{40}$/);
+  assert.equal((await artifacts.file(mine.id, `cr/${cr.number}`, 'app.txt')).toString(), 'two\n');
+  assert.equal((await artifacts.file(mine.id, 'v1', 'app.txt')).toString(), 'one\n');
+  assert.equal(await artifacts.file(mine.id, 'main', 'nope.txt'), null);
+  assert.deepEqual((await artifacts.tree(mine.id, `cr/${cr.number}`)).map(file => file.path).sort(), ['app.txt', 'new.txt']);
+  assert.deepEqual(
+    (await artifacts.diff(mine.id, 'v1', `cr/${cr.number}`)).sort((a, b) => a.path.localeCompare(b.path)),
+    [{ path: 'app.txt', status: 'M' }, { path: 'docs/a.md', status: 'D' }, { path: 'new.txt', status: 'A' }],
+  );
+  await assert.rejects(artifacts.commitFiles(mine.id, cr.number, [{ path: 'logo.png', content: 'x' }], 'A picture', 'ann'), /can't be in this repository/);
+  await assert.rejects(artifacts.commitFiles(mine.id, cr.number, [{ path: '../escape', content: 'x' }], 'Escape', 'ann'), /isn't a file path/);
+  await assert.rejects(artifacts.resolve(mine.id, 'v9'), /No v9/);
+  const merged = await artifacts.merge(mine.id, cr.number, 'ann');
+  assert.equal(merged.merged, true);
+  assert.equal((await artifacts.file(mine.id, `cr/${cr.number}`, 'app.txt')).toString(), 'two\n');
+  assert.equal((await artifacts.rename(mine.id, 'Edited')).name, 'Edited');
+  assert.ok((await artifacts.liveChecks(mine.id, 2)).some(item => item.name === 'security scan'));
+});
+
+test('the GraphQL module: files, diffs, saving edits into a new change request, checks and previews', async () => {
+  const { buildSchema, graphql } = await import('graphql');
+  const { ARTIFACTS_SDL, artifactsResolvers } = await import('@pgege/kaboo-workspace/artifacts');
+  const sdl = `type Query { _: Boolean } type Mutation { _: Boolean }\n${ARTIFACTS_SDL}`;
+  const mine = await artifacts.create('store-3', 'gql', { 'app.txt': 'one\n' }, 'ann');
+  const resolvers = artifactsResolvers({
+    artifacts,
+    store: artifacts.options.store,
+    ownerOf: () => 'store-3',
+    userOf: () => 'ann',
+    gitUrl: id => `https://git.example/${id}.git`,
+    previewUrl: (_, commit) => `https://preview.example/${commit.slice(0, 7)}/`,
+  });
+  const flat = Object.fromEntries(Object.entries({ ...resolvers.Query, ...resolvers.Mutation }).map(([key, fn]) => [key, (args, context) => fn(null, args, context)]));
+  const ask = source => graphql({ schema: buildSchema(sdl), source, rootValue: flat, contextValue: {} }).then(result => JSON.parse(JSON.stringify(result)));
+  const saved = await ask(`mutation { saveArtifactFiles(artifactId: "${mine.id}", message: "Warmer copy", files: [{ path: "app.txt", content: "two\\n" }]) { number title head checks { name status } previewUrl } }`);
+  assert.equal(saved.errors, undefined, JSON.stringify(saved.errors));
+  const cr = saved.data.saveArtifactFiles;
+  assert.equal(cr.title, 'Warmer copy');
+  assert.equal(cr.checks[0].name, 'types');
+  assert.equal(cr.previewUrl, `https://preview.example/${cr.head.slice(0, 7)}/`);
+  const read = await ask(`{ artifact(id: "${mine.id}") { files(revision: "cr/${cr.number}") { path size } file(revision: "cr/${cr.number}", path: "app.txt") diff(from: "main", to: "cr/${cr.number}") { path status } versions { number checks(tier: "merge") { name } } } }`);
+  assert.deepEqual(read.data.artifact.files, [{ path: 'app.txt', size: 4 }]);
+  assert.equal(read.data.artifact.file, 'two\n');
+  assert.deepEqual(read.data.artifact.diff, [{ path: 'app.txt', status: 'M' }]);
+  const checked = await ask(`mutation { checkArtifactVersion(artifactId: "${mine.id}", version: 1) { name status overridable } }`);
+  assert.deepEqual(checked.data.checkArtifactVersion.map(item => item.name), ['page checks', 'security scan']);
 });

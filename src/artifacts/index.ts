@@ -7,4 +7,5 @@ export { Artifacts, ArtifactError, type ArtifactHooks, type ArtifactsOptions, ty
 export { gitHandler, type GitHandlerOptions } from './http';
 export { MemoryArtifactStore, type ArtifactRecord, type ArtifactStore, type ChangeRequestRecord, type ChangeRequestStatus, type CheckItem, type CheckRecord, type CheckStatus, type LiveRecord, type VersionRecord } from './store';
 export { PRE_RECEIVE } from './git';
+export { ARTIFACTS_MIGRATION, SqlArtifactStore } from './sql-store';
 export { ARTIFACTS_SDL, artifactsResolvers, type ArtifactAction, type ArtifactsResolverOptions } from './graphql';
