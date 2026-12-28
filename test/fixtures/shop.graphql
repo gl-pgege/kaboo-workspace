@@ -1,0 +1,41 @@
+directive @effect(kind: String!) on FIELD_DEFINITION
+directive @upload on ARGUMENT_DEFINITION
+directive @download on FIELD_DEFINITION
+
+"A product for sale."
+type Product { id: ID! name: String! price: Int! tags: [String!]! variants: [Variant!]! }
+type Variant { id: ID! sku: String! }
+type ProductList { items: [Product!]! totalItems: Int! }
+type FileCopy { id: ID! name: String! url: String! @download }
+type Preview { id: ID! screenshot: String! @download }
+
+"""What to change on a product."""
+input UpdateProductInput {
+  "The product's id."
+  id: ID!
+  "A new price in cents."
+  price: Int
+  slug: String
+}
+
+type Query {
+  "Products in the store, a page at a time."
+  products("How many to return." take: Int = 25, "How many to skip." skip: Int = 0): ProductList!
+  "One product."
+  product("The product's id." id: ID!): Product
+  me: String
+  "Look at a file: saves a copy."
+  fileCopy("The file's id." id: ID!): FileCopy!
+}
+
+type Mutation {
+  "Change a product."
+  updateProduct("What to change." input: UpdateProductInput!): Product!
+  "Change several products at once."
+  updateProducts("What to change, one entry per product." input: [UpdateProductInput!]!): [Product!]!
+  "Upload a file to the chat."
+  addFile("A local file." file: String! @upload, note: String): FileCopy!
+  "Take a preview screenshot; changes nothing."
+  shootPreview("The page." path: String!): Preview! @effect(kind: "read")
+  refundOrder(id: ID!, amount: Int): Boolean
+}
