@@ -1,6 +1,6 @@
 import { getNamedType, isInputObjectType, isNonNullType, type GraphQLInputObjectType, type GraphQLSchema } from 'graphql';
 import { argDescription, inputDescription } from './overlay';
-import { defaultValue, rootFields } from './schema';
+import { defaultValue, deprecated, rootFields } from './schema';
 import type { Overlay } from './types';
 
 export interface DocsProblem {
@@ -36,6 +36,7 @@ export function checkDocs(schema: GraphQLSchema, options: { overlay?: Overlay; e
     const root = kind === 'query' ? 'Query' : 'Mutation';
     if (!field.description?.trim() && !extra?.description?.trim()) problems.push({ where: `${root}.${field.name}`, message: 'has no description' });
     for (const arg of field.args) {
+      if (deprecated(arg)) continue;
       argumentCount++;
       const where = `${root}.${field.name}(${arg.name})`;
       const described = Boolean(arg.description?.trim() || argDescription(overlay, field.name, arg.name)?.trim());
@@ -50,6 +51,7 @@ export function checkDocs(schema: GraphQLSchema, options: { overlay?: Overlay; e
   let inputFields = 0;
   for (const type of inputs.values()) {
     for (const field of Object.values(type.getFields())) {
+      if (deprecated(field)) continue;
       inputFields++;
       if (!field.description?.trim() && !inputDescription(overlay, type.name, field.name)?.trim()) {
         problems.push({ where: `${type.name}.${field.name}`, message: 'has no description' });
@@ -62,5 +64,5 @@ export function checkDocs(schema: GraphQLSchema, options: { overlay?: Overlay; e
 function collectInputs(type: unknown, into: Map<string, GraphQLInputObjectType>): void {
   if (!isInputObjectType(type) || into.has(type.name)) return;
   into.set(type.name, type);
-  for (const field of Object.values(type.getFields())) collectInputs(getNamedType(field.type), into);
+  for (const field of Object.values(type.getFields())) if (!deprecated(field)) collectInputs(getNamedType(field.type), into);
 }

@@ -2,7 +2,7 @@ import { getNamedType, isNonNullType, isObjectType, type GraphQLField, type Grap
 import { VERSION } from '../version';
 import { commandPath, kebab, plural } from './naming';
 import { argDescription } from './overlay';
-import { defaultSelection, defaultValue, directive, directiveArgument, paginated, returnsList, rootFields } from './schema';
+import { defaultSelection, defaultValue, deprecated, directive, directiveArgument, paginated, returnsList, rootFields } from './schema';
 import type { Effect, GenerateOptions, Manifest, ManifestArgument, ManifestCommand } from './types';
 
 /**
@@ -25,7 +25,7 @@ export function generateManifest(schema: GraphQLSchema, options: GenerateOptions
     const extra = overlay[field.name] ?? {};
     if (excluded.has(field.name) || extra.exclude) continue;
     const effect = (directiveArgument(directive(field.astNode, 'effect'), 'kind') as Effect | undefined) ?? extra.effect ?? (kind === 'query' ? 'read' : 'change');
-    const args: ManifestArgument[] = field.args.map(arg => {
+    const args: ManifestArgument[] = field.args.filter(arg => !deprecated(arg)).map(arg => {
       const argExtra = extra.args?.[arg.name] ?? {};
       const value = defaultValue(arg);
       const described = arg.description ?? argDescription(options.overlay, field.name, arg.name);

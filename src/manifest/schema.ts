@@ -39,9 +39,15 @@ export function rootFields(schema: GraphQLSchema): Array<{ kind: 'query' | 'muta
   const out: Array<{ kind: 'query' | 'mutation'; field: GraphQLField<unknown, unknown> }> = [];
   for (const [kind, type] of [['query', schema.getQueryType()], ['mutation', schema.getMutationType()]] as const) {
     if (!type) continue;
-    for (const field of Object.values(type.getFields())) out.push({ kind, field });
+    // Deprecated operations are left out: agents shouldn't start using what is on its way out.
+    for (const field of Object.values(type.getFields())) if (!field.deprecationReason) out.push({ kind, field });
   }
   return out;
+}
+
+/** Whether an argument or input field is deprecated (left out of commands and the docs check). */
+export function deprecated(item: { deprecationReason?: string | null }): boolean {
+  return Boolean(item.deprecationReason);
 }
 
 export function defaultValue(arg: GraphQLArgument): string | undefined {

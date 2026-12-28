@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 (2026-12-28)
+
+- **Manifest and docs check:** deprecated operations, arguments and input fields are left out of commands and the docs check (introspection hides deprecated input fields, so a check from SDL and one from a live server now agree).
+
 ## 0.1.6 (2026-12-28)
 
 - **E2B provider:** a `user` option, so commands run and files are written as the sandbox image's own user (E2B's default is `user`).

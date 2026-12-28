@@ -60,6 +60,12 @@ test('the overlay renames, describes, excludes and sets fields', () => {
   assert.match(commands.updateProduct.examples[0], /^eos products update --input <UpdateProductInput>$/);
 });
 
+test('deprecated operations and input fields are left out of commands and the docs check', () => {
+  const manifest = generateManifest(loadSchema(sdl), { tool: 'eos' });
+  assert.ok(!manifest.commands.some(command => command.operation === 'oldCustomers'));
+  assert.ok(!checkDocs(loadSchema(sdl), {}).problems.some(problem => /oldCustomers|legacy/.test(problem.where)));
+});
+
 test('docs-check finds what is undocumented, and the overlay fixes it', () => {
   const report = checkDocs(schema);
   const where = report.problems.map(problem => `${problem.where} ${problem.message}`);
