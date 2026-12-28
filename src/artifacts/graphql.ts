@@ -119,7 +119,20 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
     setAt: String!
   }
 
+  "A picture of a page of a preview."
+  type PreviewScreenshot {
+    "The revision it shows."
+    revision: String!
+    path: String!
+    "phone or desktop."
+    device: String!
+    "The picture (a data: URL, or a link); eos saves it to a file."
+    url: String!
+  }
+
   extend type Query {
+    "A picture of one page of a revision's preview, on a phone or a desktop (the preview is built first if needed)."
+    previewScreenshot("The artifact's id." artifactId: ID!, "main, v<number>, cr/<number> or a commit." revision: String = "main", "The page's path." path: String = "/", "phone or desktop." device: String = "desktop"): PreviewScreenshot
     "The caller's artifacts."
     artifacts: [Artifact!]!
     "One artifact by id; null when it isn't the caller's."
@@ -167,6 +180,8 @@ export interface ArtifactsResolverOptions<Context> {
   gitUrl(artifactId: string): string;
   /** The files a new artifact starts with (EndofSzn: the storefront template). Without it, createArtifact refuses. */
   starterFiles?(context: Context): Promise<Record<string, string | Buffer>>;
+  /** A picture of a page of a commit's preview (the product builds the preview if needed); null when it can't. */
+  screenshot?(artifact: ArtifactRecord, commit: string, path: string, device: 'phone' | 'desktop'): Promise<string | null>;
   /** Where a commit's preview is, once built (the product's buildPreview hook made it); null otherwise. */
   previewUrl?(artifact: ArtifactRecord, commit: string): string | null | Promise<string | null>;
 }
@@ -234,6 +249,16 @@ export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Co
         await allow('read', context);
         const found = await store.getArtifact(args.id);
         return found && found.owner === options.ownerOf(context) ? artifact(found) : null;
+      },
+      previewScreenshot: async (_: unknown, args: { artifactId: string; revision?: string | null; path?: string | null; device?: string | null }, context: Context) => {
+        await allow('read', context);
+        const found = await mine(args.artifactId, context);
+        if (!options.screenshot) throw new ArtifactError('Previews have no pictures here', 'state');
+        const revision = args.revision ?? 'main';
+        const device = args.device === 'phone' ? 'phone' : 'desktop';
+        const path = `/${(args.path ?? '/').replace(/^\/+/, '')}`;
+        const url = await options.screenshot(found, await artifacts.resolve(found.id, revision), path, device);
+        return url ? { revision, path, device, url } : null;
       },
       liveVersion: async (_: unknown, __: unknown, context: Context) => {
         await allow('read', context);

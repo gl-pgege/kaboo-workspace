@@ -41,13 +41,13 @@ const TYPES: Record<string, string> = {
 export async function download(config: ToolkitConfig, url: string, target: (extension: string) => string, readOnly: boolean): Promise<{ path: string; bytes: number }> {
   const absolute = new URL(url, config.api).toString();
   const headers: Record<string, string> = {};
-  // Send the token only to the product's own API host; signed storage addresses carry their own credentials.
-  if (config.token && new URL(absolute).host === new URL(config.api).host) headers.authorization = `Bearer ${config.token}`;
+  // Send the token only to the product's own API host; signed storage addresses and data: URLs carry their own.
+  if (config.token && !absolute.startsWith('data:') && new URL(absolute).host === new URL(config.api).host) headers.authorization = `Bearer ${config.token}`;
   const response = await fetch(absolute, { headers });
   if (!response.ok) throw new ToolkitError(`Downloading ${url.split('?')[0]} failed: ${response.status} ${response.statusText}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   const type = (response.headers.get('content-type') ?? '').split(';')[0].trim();
-  const extension = extname(new URL(absolute).pathname) || TYPES[type] || '';
+  const extension = (absolute.startsWith('data:') ? '' : extname(new URL(absolute).pathname)) || TYPES[type] || '';
   const path = target(extension);
   mkdirSync(dirname(path), { recursive: true });
   if (existsSync(path)) {

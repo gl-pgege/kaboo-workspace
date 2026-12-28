@@ -15,6 +15,8 @@ type Variant { id: ID! sku: String! }
 type ProductList { items: [Product!]! totalItems: Int! }
 type FileCopy { id: ID! name: String! url: String! @download }
 type Preview { id: ID! screenshot: String! @download }
+"A chart."
+type Chart { "The picture." url: String! @download }
 
 "A customer."
 type Customer { id: ID! name: String! }
@@ -49,6 +51,8 @@ type Query {
 type Mutation {
   "Change a product."
   updateProduct("What to change." input: UpdateProductInput!): Product!
+  "Draws a chart."
+  chart: Chart
   "Renames a product."
   renameProduct("The product." id: ID! "Its new name." name: String!): RenameResult!
   "Change several products at once."

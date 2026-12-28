@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3 (2026-12-28)
+
+- **`previewScreenshot`**: a picture of one page of a revision's preview, phone or desktop (the `screenshot` resolver option), so agents can look at their work with `<tool> … -q | view`.
+- **Downloads take `data:` URLs**, saved with their type's extension.
+
 ## 0.2.2 (2026-12-28)
 
 - **`ArtifactVersion.previewUrl`** (from the `previewUrl` option), for previews of versions as well as change requests.

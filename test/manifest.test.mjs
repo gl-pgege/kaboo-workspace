@@ -92,7 +92,7 @@ test('the kaboo-workspace command writes a manifest and fails docs-check', () =>
   const schemaPath = new URL('./fixtures/shop.graphql', import.meta.url).pathname;
   const manifest = JSON.parse(execFileSync(process.execPath, [cli, 'manifest', '--schema', schemaPath, '--tool', 'eos'], { encoding: 'utf8' }));
   assert.equal(manifest.tool, 'eos');
-  assert.equal(manifest.commands.length, 11);
+  assert.equal(manifest.commands.length, 12);
   assert.throws(() => execFileSync(process.execPath, [cli, 'docs-check', '--schema', schemaPath], { encoding: 'utf8' }), error => error.status === 1);
 });
 
