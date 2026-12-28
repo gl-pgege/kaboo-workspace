@@ -18,7 +18,7 @@ import type { Effect, GenerateOptions, Manifest, ManifestArgument, ManifestComma
  */
 export function generateManifest(schema: GraphQLSchema, options: GenerateOptions): Manifest {
   const overlay = options.overlay?.operations ?? {};
-  const excluded = new Set(options.exclude ?? []);
+  const excluded = new Set([...(options.exclude ?? []), ...(options.overlay?.exclude ?? [])]);
   const commands: ManifestCommand[] = [];
 
   for (const { kind, field } of rootFields(schema)) {

@@ -2,17 +2,17 @@ import { posix } from 'node:path';
 import type { Sandbox } from '../server/sandbox';
 import type { SkillLibrary } from './library';
 
-/**
- * Puts an audience's skills into a computer, read-only, at `folder` (default /skills). It writes only when the
- * skills changed since the last sync (a version file records what's there), so calling it before every command is
- * cheap. Skills that were removed disappear.
- */
+/** An audience's skills as files, with a version that changes when they do. */
 export interface SkillBundle {
   files: Array<{ path: string; data: Buffer }>;
   version: string;
 }
 
 /**
+ * Puts an audience's skills into a computer, read-only, at `folder` (default /skills). It writes only when the
+ * skills changed since the last sync (a version file records what's there), so calling it before every command is
+ * cheap. Skills that were removed disappear.
+ *
  * The skills come from a local `SkillLibrary` (with an audience), or as a bundle another service sent
  * (`SkillLibrary.bundle(audience)`, or the same shape over HTTP with base64 data decoded to Buffers).
  */

@@ -55,6 +55,8 @@ test('the overlay renames, describes, excludes and sets fields', () => {
   assert.equal(commands.refundOrder.selection, 'ok');
   assert.equal(commands.me, undefined);
   assert.equal(commands.fileCopy, undefined);
+  assert.equal(byOp(generateManifest(schema, { tool: 'eos', overlay: { exclude: ['refundOrder'] } })).refundOrder, undefined);
+  assert.ok(!checkDocs(schema, { overlay: { exclude: ['refundOrder'] } }).problems.some(problem => problem.where.includes('refundOrder')));
   assert.match(commands.updateProduct.examples[0], /^eos products update --input <UpdateProductInput>$/);
 });
 

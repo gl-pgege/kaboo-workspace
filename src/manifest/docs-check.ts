@@ -23,7 +23,7 @@ export interface DocsReport {
  */
 export function checkDocs(schema: GraphQLSchema, options: { overlay?: Overlay; exclude?: string[] } = {}): DocsReport {
   const overlay = options.overlay ?? {};
-  const excluded = new Set(options.exclude ?? []);
+  const excluded = new Set([...(options.exclude ?? []), ...(overlay.exclude ?? [])]);
   const problems: DocsProblem[] = [];
   const inputs = new Map<string, GraphQLInputObjectType>();
   let operations = 0;

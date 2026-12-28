@@ -65,6 +65,8 @@ export interface OverlayOperation {
 }
 
 export interface Overlay {
+  /** Operations to leave out of the manifest and the docs check (those agents may never call). */
+  exclude?: string[];
   operations?: Record<string, OverlayOperation>;
   /** Descriptions for input types' fields, by type then field. */
   inputs?: Record<string, Record<string, string>>;
