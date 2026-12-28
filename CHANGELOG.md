@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 (2026-12-28)
+
+- **Toolkit:** list shortcuts `--take`, `--skip`, `--sort field:asc|desc` and `--filter` fold into a list's `options` input (Vendure's list queries), shown in its help; `--version` works under any name; a computer without a manifest says so instead of a stack trace.
+
 ## 0.1.4 (2026-12-28)
 
 - **Manifest:** an overlay's `exclude` list leaves operations out of both the manifest and `docs-check`, so the list of what agents may never call lives in one file.
