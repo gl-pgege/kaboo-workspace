@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 (2026-12-28)
+
+- **Manifest:** an overlay's `exclude` list leaves operations out of both the manifest and `docs-check`, so the list of what agents may never call lives in one file.
+
 ## 0.1.3 (2026-12-28)
 
 - **Skills:** `syncSkills` also takes a bundle (`{ files, version }`) another service sent, not only a local `SkillLibrary`.
