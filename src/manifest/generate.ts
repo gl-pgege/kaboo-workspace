@@ -2,7 +2,7 @@ import { getNamedType, isNonNullType, isObjectType, type GraphQLField, type Grap
 import { VERSION } from '../version';
 import { commandPath, kebab, plural } from './naming';
 import { argDescription } from './overlay';
-import { defaultSelection, defaultValue, deprecated, directive, directiveArgument, paginated, returnsList, rootFields } from './schema';
+import { defaultSelection, defaultValue, deprecated, directive, objectFields, unionMembers, directiveArgument, paginated, returnsList, rootFields } from './schema';
 import type { Effect, GenerateOptions, Manifest, ManifestArgument, ManifestCommand } from './types';
 
 /**
@@ -42,6 +42,8 @@ export function generateManifest(schema: GraphQLSchema, options: GenerateOptions
     const path = extra.command ? extra.command.trim().split(/\s+/) : commandPath(field.name, kind, returnsList(field.type), field.args.some(arg => arg.name === 'id'));
     const page = paginated(field.type);
     const download = extra.download ?? downloadField(field);
+    const members = unionMembers(field.type);
+    const objects = objectFields(field.type);
     const command: ManifestCommand = {
       path,
       operation: field.name,
@@ -53,6 +55,8 @@ export function generateManifest(schema: GraphQLSchema, options: GenerateOptions
       selection: extra.fields ?? defaultSelection(field.type),
       ...(page ? { paginated: { items: page.items, total: page.total } } : {}),
       ...(download ? { download } : {}),
+      ...(members ? { members } : {}),
+      ...(Object.keys(objects).length ? { objects } : {}),
       examples: extra.examples ?? [],
     };
     commands.push(command);

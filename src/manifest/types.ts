@@ -37,6 +37,10 @@ export interface ManifestCommand {
   paginated?: { items: string; total: string };
   /** A result field that holds a downloadable file address (`@download`); the runner saves the bytes. */
   download?: string;
+  /** For a union result: its member types, their default fields, and which are errors (errorCode and message). */
+  members?: Array<{ type: string; fields: string[]; error: boolean }>;
+  /** Object-valued fields of the result or its items, with the selection `--fields` expands them to. */
+  objects?: Record<string, string>;
   examples: string[];
 }
 

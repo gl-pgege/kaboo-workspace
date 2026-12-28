@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8 (2026-12-28)
+
+- **Union results:** commands whose result is a union get a fragment per member; `--fields` applies to the result type, and an errors-as-data member (one with `errorCode` and `message`) prints `CODE: message` and exits 1.
+- **`--fields` expands object fields:** `--fields "id product"` selects the product's own fields (the manifest records each command's object fields).
+
 ## 0.1.7 (2026-12-28)
 
 - **Manifest and docs check:** deprecated operations, arguments and input fields are left out of commands and the docs check (introspection hides deprecated input fields, so a check from SDL and one from a live server now agree).

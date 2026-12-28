@@ -97,6 +97,11 @@ export async function run(manifest: Manifest, config: ToolkitConfig, argv: strin
     result = response.data?.[command.operation];
   }
 
+  const failure = errorResult(command, result);
+  if (failure) {
+    process.stderr.write(`${failure}\n`);
+    return EXIT.failed;
+  }
   if (command.download) return saveDownloads(config, command, result, values, one(flags, 'out'), quiet, out);
 
   const shown = command.paginated && result && typeof result === 'object' && !Array.isArray(result) && format !== 'json' ? (result as Record<string, unknown>)[command.paginated.items] : result;
@@ -115,8 +120,29 @@ export async function run(manifest: Manifest, config: ToolkitConfig, argv: strin
 }
 
 /** `--fields "id name"` on a paged list means the items' fields: they go inside `items { … }`, with the total. */
+/** Bare object fields in --fields ("product") get their own fields; nested selections are left as written. */
+function expandObjects(command: ManifestCommand, fields: string): string {
+  const objects = command.objects ?? {};
+  const tokens = fields.match(/\{|\}|[^\s{}]+/g) ?? [];
+  const out: string[] = [];
+  let depth = 0;
+  tokens.forEach((token, index) => {
+    if (token === '{') depth++;
+    if (token === '}') depth--;
+    out.push(token);
+    if (depth === 0 && objects[token] && tokens[index + 1] !== '{') out.push(objects[token]);
+  });
+  return out.join(' ');
+}
+
 function chosenFields(command: ManifestCommand, flag: string): string {
-  const fields = flag.replace(/,/g, ' ').trim();
+  const fields = expandObjects(command, flag.replace(/,/g, ' ').trim());
+  if (command.members) {
+    // A union result: the chosen fields on the members that have them, and errors always in full.
+    return `__typename ${command.members
+      .map(member => (member.error ? `... on ${member.type} { ${member.fields.join(' ')} }` : `... on ${member.type} { ${fields} }`))
+      .join(' ')}`;
+  }
   if (!command.paginated || new RegExp(`\\b${command.paginated.items}\\b`).test(fields)) return fields;
   return `${command.paginated.items} { ${fields} } ${command.paginated.total}`;
 }
@@ -126,6 +152,15 @@ function find(manifest: Manifest, words: string[]): ManifestCommand | undefined 
   return manifest.commands
     .filter(command => command.path.every((word, index) => words[index] === word))
     .sort((a, b) => b.path.length - a.path.length)[0];
+}
+
+/** An errors-as-data result (a union member with errorCode and message): what to print, or null. */
+function errorResult(command: ManifestCommand, result: unknown): string | null {
+  if (!command.members || !result || typeof result !== 'object' || Array.isArray(result)) return null;
+  const typed = result as Record<string, unknown>;
+  const member = command.members.find(item => item.type === typed.__typename);
+  if (!member?.error) return null;
+  return `${String(typed.errorCode ?? member.type)}: ${String(typed.message ?? '')}`;
 }
 
 /** Shortcuts folded into a list's `options` input (Vendure's lists): --take 20 --skip 40 --sort name:asc --filter '{…}'. */

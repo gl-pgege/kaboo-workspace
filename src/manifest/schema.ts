@@ -1,4 +1,5 @@
 import {
+  isUnionType,
   buildSchema,
   getNamedType,
   getNullableType,
@@ -94,5 +95,38 @@ export function defaultSelection(type: GraphQLOutputType): string {
     const leaves = leafFields(named);
     return leaves.length ? leaves.join(' ') : '__typename';
   }
+  const members = unionMembers(type);
+  if (members) return `__typename ${members.map(member => `... on ${member.type} { ${member.fields.join(' ')} }`).join(' ')}`;
   return '';
+}
+
+/**
+ * The possible types of a union or interface result, with their leaf fields; an `error` member (one with errorCode and
+ * message, the errors-as-data pattern) is printed as a failure by the runner.
+ */
+export function unionMembers(type: GraphQLOutputType): Array<{ type: string; fields: string[]; error: boolean }> | undefined {
+  const named = getNamedType(type);
+  if (!isUnionType(named)) return undefined;
+  return named.getTypes().map(member => {
+    const fields = leafFields(member);
+    const names = Object.keys(member.getFields());
+    return { type: member.name, fields: fields.length ? fields : ['__typename'], error: names.includes('errorCode') && names.includes('message') };
+  });
+}
+
+/** The result's (or its items') object-valued fields with their leaf fields, so `--fields "product"` can expand. */
+export function objectFields(type: GraphQLOutputType): Record<string, string> {
+  const page = paginated(type);
+  const named = page ? page.item : getNamedType(type);
+  const out: Record<string, string> = {};
+  const holders = isObjectType(named) ? [named] : isUnionType(named) ? named.getTypes() : [];
+  for (const holder of holders) {
+    for (const field of Object.values(holder.getFields())) {
+      const target = getNamedType(field.type);
+      if (out[field.name] || !isObjectType(target) || field.args.some(arg => isNonNullType(arg.type))) continue;
+      const leaves = leafFields(target, 8);
+      if (leaves.length) out[field.name] = `{ ${leaves.join(' ')} }`;
+    }
+  }
+  return out;
 }

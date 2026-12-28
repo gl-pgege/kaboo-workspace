@@ -4,7 +4,13 @@ directive @download on FIELD_DEFINITION
 scalar Upload
 
 "A product for sale."
-type Product { id: ID! name: String! price: Int! tags: [String!]! variants: [Variant!]! }
+type Product { id: ID! name: String! price: Int! tags: [String!]! variants: [Variant!]! "Who makes it." brand: Brand }
+"A maker."
+type Brand { id: ID! name: String! }
+"The name is in use."
+type NameTaken { errorCode: String! message: String! }
+"A renamed product, or why it was not."
+union RenameResult = Product | NameTaken
 type Variant { id: ID! sku: String! }
 type ProductList { items: [Product!]! totalItems: Int! }
 type FileCopy { id: ID! name: String! url: String! @download }
@@ -43,6 +49,8 @@ type Query {
 type Mutation {
   "Change a product."
   updateProduct("What to change." input: UpdateProductInput!): Product!
+  "Renames a product."
+  renameProduct("The product." id: ID! "Its new name." name: String!): RenameResult!
   "Change several products at once."
   updateProducts("What to change, one entry per product." input: [UpdateProductInput!]!): [Product!]!
   "Upload a file to the chat."

@@ -32,6 +32,8 @@ const root = {
   },
   fileCopy: ({ id }) => ({ id, name: 'menu.png', url: '/files/menu.png' }),
   updateProduct: ({ input }) => ({ ...products.find(item => item.id === input.id), ...input }),
+  renameProduct: ({ id, name }) =>
+    name === 'taken' ? { __typename: 'NameTaken', errorCode: 'NAME_TAKEN', message: 'Another product has that name' } : { __typename: 'Product', ...products.find(item => item.id === id), name },
   updateProducts: ({ input }) => input.map(change => ({ ...products.find(item => item.id === String(change.id)), ...change })),
   addFile: ({ note }) => ({ id: '91', name: `added${note ? `-${note}` : ''}.png`, url: '/files/menu.png' }),
   shootPreview: () => ({ id: 'p1', screenshot: '/files/shot.png' }),
@@ -93,7 +95,7 @@ function eos(args, extra = {}) {
 }
 
 test('help, groups, one command, and search come from the manifest', async () => {
-  assert.match((await eos([])).out, /^eos: 10 commands/);
+  assert.match((await eos([])).out, /^eos: 11 commands/);
   assert.match((await eos(['products'])).out, /✎ products update/);
   const help = (await eos(['products', 'list', '--help'])).out;
   assert.match(help, /--take  \(Int, default 25\)  How many to return\./);
@@ -187,6 +189,21 @@ test('--version works under any name; a missing manifest says so', async () => {
   const missing = await eos(['products', 'list'], { env: { KABOO_WORKSPACE_MANIFEST: '/nope/manifest.json' } });
   assert.equal(missing.code, 1);
   assert.match(missing.err, /no command manifest yet/);
+});
+
+test('a union result: fragments per member, chosen fields on the result type, an error member exits 1', async () => {
+  const renamed = await eos(['products', 'rename', '--id', '1', '--name', 'Grey tote', '--fields', 'id name', '--json']);
+  assert.equal(renamed.code, 0, renamed.err);
+  assert.equal(JSON.parse(renamed.out).name, 'Grey tote');
+  const taken = await eos(['products', 'rename', '--id', '1', '--name', 'taken']);
+  assert.equal(taken.code, 1);
+  assert.match(taken.err, /NAME_TAKEN: Another product has that name/);
+});
+
+test('--fields expands an object field to its own fields', async () => {
+  const listed = await eos(['products', 'list', '--fields', 'id brand', '--jsonl']);
+  assert.equal(listed.code, 0, listed.err);
+  assert.ok('brand' in JSON.parse(listed.out.split('\n')[0]));
 });
 
 test('api runs any document', async () => {
