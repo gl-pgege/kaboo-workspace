@@ -128,15 +128,46 @@ function find(manifest: Manifest, words: string[]): ManifestCommand | undefined 
     .sort((a, b) => b.path.length - a.path.length)[0];
 }
 
+/** Shortcuts folded into a list's `options` input (Vendure's lists): --take 20 --skip 40 --sort name:asc --filter '{…}'. */
+const LIST_SHORTCUTS = new Set(['take', 'skip', 'sort', 'filter']);
+
+function listOptions(command: ManifestCommand, flags: Map<string, string[]>): Record<string, unknown> | undefined {
+  const options = command.args.find(arg => arg.name === 'options');
+  if (!options || command.args.some(arg => LIST_SHORTCUTS.has(arg.name))) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const name of ['take', 'skip']) {
+    const raw = one(flags, name);
+    if (raw === undefined) continue;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 0) throw new ToolkitError(`--${name} needs a whole number, not "${raw}"`, EXIT.usage);
+    out[name] = value;
+  }
+  const sorts = flags.get('sort');
+  if (sorts) {
+    out.sort = Object.fromEntries(
+      sorts.flatMap(item => item.split(',')).map(item => {
+        const [field, direction = 'asc'] = item.split(':');
+        if (!field || !/^(asc|desc)$/i.test(direction)) throw new ToolkitError(`--sort takes field:asc or field:desc, not "${item}"`, EXIT.usage);
+        return [field, direction.toUpperCase()];
+      }),
+    );
+  }
+  const filter = one(flags, 'filter');
+  if (filter !== undefined) out.filter = parseValue('JSON', filter, 'filter');
+  return Object.keys(out).length ? out : undefined;
+}
+
 function argumentValues(command: ManifestCommand, flags: Map<string, string[]>): Record<string, unknown> {
   const byFlag = new Map<string, ManifestArgument>();
   for (const arg of command.args) {
     byFlag.set(arg.flag, arg);
     byFlag.set(arg.name, arg);
   }
+  const shortcuts = command.args.some(arg => arg.name === 'options') && !command.args.some(arg => LIST_SHORTCUTS.has(arg.name));
   for (const name of flags.keys()) {
-    if (!OWN.has(name) && !byFlag.has(name)) {
-      throw new ToolkitError(`Unknown flag --${name}. Flags: ${command.args.map(arg => `--${arg.flag}`).join(' ') || '(none)'}`, EXIT.usage);
+    if (!OWN.has(name) && !byFlag.has(name) && !(shortcuts && LIST_SHORTCUTS.has(name))) {
+      const known = [...command.args.map(arg => `--${arg.flag}`), ...(shortcuts ? ['--take', '--skip', '--sort', '--filter'] : [])];
+      throw new ToolkitError(`Unknown flag --${name}. Flags: ${known.join(' ') || '(none)'}`, EXIT.usage);
     }
   }
   const values: Record<string, unknown> = {};
@@ -144,6 +175,8 @@ function argumentValues(command: ManifestCommand, flags: Map<string, string[]>):
     const raw = flags.get(arg.flag) ?? flags.get(arg.name);
     if (raw) values[arg.name] = parseValue(arg.type, raw.length === 1 ? raw[0] : raw, arg.flag);
   }
+  const fromShortcuts = listOptions(command, flags);
+  if (fromShortcuts) values.options = { ...((values.options as object) ?? {}), ...fromShortcuts };
   const from = one(flags, 'from');
   if (from) {
     const lists = command.args.filter(arg => arg.type.replace(/!$/, '').startsWith('['));

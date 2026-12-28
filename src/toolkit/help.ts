@@ -44,6 +44,9 @@ export function commandHelp(manifest: Manifest, command: ManifestCommand): strin
   const list = command.args.find(arg => arg.type.replace(/!$/, '').startsWith('['));
   lines.push('', 'Also:', `  --fields "a b c"  choose what to show (default: ${command.selection || 'nothing to choose'})`, '  --json / --jsonl  for pipes');
   if (command.paginated) lines.push('  --all [--limit N]  every page');
+  if (command.args.some(arg => arg.name === 'options') && !command.args.some(arg => ['take', 'skip', 'sort', 'filter'].includes(arg.name))) {
+    lines.push('  --take N --skip N --sort field:asc|desc --filter \'{"name":{"contains":"tote"}}\'  shortcuts for --options');
+  }
   if (list) lines.push(`  --from <file>  fill --${list.flag} from JSON Lines, a JSON array or CSV, in one call`);
   if (command.download) lines.push('  saves the file it returns and prints its path (-q: only the path; --out <path> to choose)');
   lines.push('', 'Examples:', ...command.examples.map(example => `  ${example}`));

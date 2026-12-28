@@ -10,6 +10,13 @@ type ProductList { items: [Product!]! totalItems: Int! }
 type FileCopy { id: ID! name: String! url: String! @download }
 type Preview { id: ID! screenshot: String! @download }
 
+"A customer."
+type Customer { id: ID! name: String! }
+type CustomerList { items: [Customer!]! totalItems: Int! }
+input CustomerSort { "Sort by name." name: String }
+input CustomerListOptions { "How many." take: Int "How many to skip." skip: Int "Order." sort: CustomerSort "Filters." filter: JSON }
+scalar JSON
+
 """What to change on a product."""
 input UpdateProductInput {
   "The product's id."
@@ -25,6 +32,8 @@ type Query {
   "One product."
   product("The product's id." id: ID!): Product
   me: String
+  "Customers, a page at a time."
+  customers("Paging, sorting and filtering." options: CustomerListOptions): CustomerList!
   "Look at a file: saves a copy."
   fileCopy("The file's id." id: ID!): FileCopy!
 }

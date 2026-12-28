@@ -9,6 +9,7 @@
  * Run under any other name (as `kaboo-workspace-toolkit`), the first argument picks the role: `view`,
  * `git-credential`, or anything else for the runner.
  */
+import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { EXIT, readConfig, readManifest, ToolkitError } from './config';
 import { credential } from './credential';
@@ -22,16 +23,21 @@ async function main(): Promise<number> {
   let args = process.argv.slice(2);
   let role = invokedAs;
   if (invokedAs.startsWith('kaboo-workspace-toolkit') || invokedAs === 'main') {
+    role = args[0] === 'view' || args[0] === 'git-credential' ? args[0] : 'runner';
+    if (role !== 'runner') args = args.slice(1);
+  }
+  if (!['view', 'git-credential', 'git-credential-kaboo'].includes(role)) {
     if (args[0] === '--version' || args[0] === 'version') {
       console.log(VERSION);
       return EXIT.ok;
     }
-    role = args[0] === 'view' || args[0] === 'git-credential' ? args[0] : 'runner';
-    if (role !== 'runner') args = args.slice(1);
   }
   const config = readConfig();
   if (role === 'view') return view(config, args);
   if (role === 'git-credential' || role === 'git-credential-kaboo') return credential(config, args[0]);
+  if (!existsSync(config.manifestPath)) {
+    throw new ToolkitError(`This computer has no command manifest yet (${config.manifestPath}); the workspace service writes it when it prepares the computer.`);
+  }
   return run(readManifest(config.manifestPath), config, args);
 }
 

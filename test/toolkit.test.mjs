@@ -18,12 +18,18 @@ let server;
 let base;
 let home;
 let manifestPath;
-const seen = { auth: [], uploads: [] };
+const seen = { auth: [], uploads: [], options: [] };
 
 const root = {
   products: ({ take = 25, skip = 0 }) => ({ items: products.slice(skip, skip + take), totalItems: products.length }),
   product: ({ id }) => products.find(item => item.id === id) ?? null,
   me: () => 'tester',
+  customers: ({ options = {} }) => {
+    seen.options.push(options);
+    const all = Array.from({ length: 130 }, (_, i) => ({ id: String(i + 1), name: `Customer ${i + 1}` }));
+    const skip = options.skip ?? 0;
+    return { items: all.slice(skip, skip + (options.take ?? 25)), totalItems: all.length };
+  },
   fileCopy: ({ id }) => ({ id, name: 'menu.png', url: '/files/menu.png' }),
   updateProduct: ({ input }) => ({ ...products.find(item => item.id === input.id), ...input }),
   updateProducts: ({ input }) => input.map(change => ({ ...products.find(item => item.id === String(change.id)), ...change })),
@@ -87,7 +93,7 @@ function eos(args, extra = {}) {
 }
 
 test('help, groups, one command, and search come from the manifest', async () => {
-  assert.match((await eos([])).out, /^eos: 9 commands/);
+  assert.match((await eos([])).out, /^eos: 10 commands/);
   assert.match((await eos(['products'])).out, /✎ products update/);
   const help = (await eos(['products', 'list', '--help'])).out;
   assert.match(help, /--take  \(Int, default 25\)  How many to return\./);
@@ -165,6 +171,22 @@ test('uploads go as a GraphQL multipart request', async () => {
   const out = (await eos(['files', 'add', '--file', file, '--note', 'logo', '-q'])).out;
   assert.equal(out, join(home, 'files', '91-added-logo.png'));
   assert.deepEqual(seen.uploads.at(-1), { name: 'logo.png', bytes: PNG.length, to: ['variables.file'] });
+});
+
+test('list shortcuts fold into options: --take, --skip, --sort, --filter; --all pages through options', async () => {
+  const out = (await eos(['customers', 'list', '--take', '2', '--skip', '5', '--sort', 'name:desc', '--filter', '{"name":{"contains":"1"}}', '-q'])).out;
+  assert.equal(out, '6\n7');
+  assert.deepEqual(seen.options.at(-1), { take: 2, skip: 5, sort: { name: 'DESC' }, filter: { name: { contains: '1' } } });
+  assert.equal((await eos(['customers', 'list', '--all', '--jsonl'])).out.split('\n').length, 130);
+  assert.match((await eos(['customers', 'list', '--help'])).out, /--take N --skip N --sort/);
+  assert.equal((await eos(['customers', 'list', '--sort', 'name:sideways'])).code, 2);
+});
+
+test('--version works under any name; a missing manifest says so', async () => {
+  assert.equal((await eos(['--version'])).out, 'dev');
+  const missing = await eos(['products', 'list'], { env: { KABOO_WORKSPACE_MANIFEST: '/nope/manifest.json' } });
+  assert.equal(missing.code, 1);
+  assert.match(missing.err, /no command manifest yet/);
 });
 
 test('api runs any document', async () => {
