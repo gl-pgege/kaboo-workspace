@@ -15,6 +15,8 @@ test('loads Agent Skills folders, with audiences from metadata and every file li
     ['greet-shoppers', [], ['SKILL.md']],
   ]);
   assert.match(library.get('change-prices').body, /^# Change prices/);
+  assert.equal(library.get('change-prices').metadata.title, 'Change prices');
+  assert.deepEqual(library.get('greet-shoppers').metadata, {});
 });
 
 test('audiences: a skill without audiences is for everyone', () => {

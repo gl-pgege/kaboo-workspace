@@ -13,6 +13,8 @@ export interface Skill {
   name: string;
   description: string;
   audiences: string[];
+  /** The frontmatter's `metadata`, as written (a product's own fields, such as a display title). */
+  metadata: Record<string, unknown>;
   /** SKILL.md without its frontmatter. */
   body: string;
   /** Every file in the skill's folder, relative to it (`SKILL.md`, `references/tax.md`, …). */
@@ -36,7 +38,7 @@ export function parseSkill(dir: string, source: string): Omit<Skill, 'files' | '
   if (!description || description.length > 1024) throw new Error(`${folder}/SKILL.md: description is 1 to 1024 characters`);
   const metadata = (fields.metadata ?? {}) as Record<string, unknown>;
   const audiences = Array.isArray(metadata.audiences) ? metadata.audiences.map(String) : typeof metadata.audiences === 'string' ? [metadata.audiences] : [];
-  return { name, description, audiences, body: match[2].trim() };
+  return { name, description, audiences, metadata, body: match[2].trim() };
 }
 
 function filesIn(dir: string): string[] {
