@@ -21,6 +21,8 @@ export function git(args: string[], options: { cwd?: string; env?: Record<string
     child.stderr.on('data', chunk => (stderr += chunk));
     child.on('error', reject);
     child.on('close', code => (code === 0 ? resolve(stdout) : reject(Object.assign(new Error(`git ${args[0]} failed: ${stderr.trim() || stdout.trim()}`), { stdout, stderr, code }))));
+    // The process may exit before reading its input; the unread rest then has nowhere to go.
+    child.stdin.on('error', () => undefined);
     child.stdin.end(options.input ?? '');
   });
 }

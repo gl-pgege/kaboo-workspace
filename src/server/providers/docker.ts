@@ -113,6 +113,8 @@ function run(command: string, args: string[], options: { input?: string | Buffer
       if (timer) clearTimeout(timer);
       resolve({ exitCode: timedOut ? 124 : (code ?? 1), stdout, stderr, timedOut });
     });
+    // The process may exit before reading its input; the unread rest then has nowhere to go.
+    child.stdin.on('error', () => undefined);
     child.stdin.end(options.input ?? '');
   });
 }
