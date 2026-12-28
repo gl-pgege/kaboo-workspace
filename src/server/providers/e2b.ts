@@ -16,6 +16,8 @@ export interface E2BOptions {
   connection?: Record<string, unknown>;
   /** The working folder commands start in. */
   cwd?: string;
+  /** The Linux user commands run as and files are written by (E2B's default is `user`). */
+  user?: string;
 }
 
 const DEFAULT_IDLE_MS = 5 * 60_000;
@@ -75,6 +77,7 @@ class E2BWorkspace implements Sandbox {
       const result = await this.sandbox.commands.run(line, {
         cwd: options.cwd ?? this.options.cwd,
         envs: options.env,
+        ...(this.options.user ? { user: this.options.user } : {}),
         timeoutMs,
         requestTimeoutMs: timeoutMs + 30_000,
         onStdout: options.onOutput ? (data: string) => options.onOutput!(data, 'stdout') : undefined,
@@ -92,13 +95,14 @@ class E2BWorkspace implements Sandbox {
 
   async writeFile(path: string, data: string | Buffer, mode?: number): Promise<void> {
     const body = typeof data === 'string' ? data : (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
-    await this.sandbox.files.write(path, body);
-    if (mode !== undefined) await this.sandbox.commands.run(`chmod ${mode.toString(8)} '${path.replace(/'/g, `'\\''`)}'`);
+    const as = this.options.user ? { user: this.options.user } : {};
+    await this.sandbox.files.write(path, body, as);
+    if (mode !== undefined) await this.sandbox.commands.run(`chmod ${mode.toString(8)} '${path.replace(/'/g, `'\\''`)}'`, as);
   }
 
   async readFile(path: string): Promise<Buffer | null> {
     try {
-      return Buffer.from(await this.sandbox.files.read(path, { format: 'bytes' }));
+      return Buffer.from(await this.sandbox.files.read(path, { format: 'bytes', ...(this.options.user ? { user: this.options.user } : {}) }));
     } catch {
       return null;
     }

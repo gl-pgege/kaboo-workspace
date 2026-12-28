@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 (2026-12-28)
+
+- **E2B provider:** a `user` option, so commands run and files are written as the sandbox image's own user (E2B's default is `user`).
+
 ## 0.1.5 (2026-12-28)
 
 - **Toolkit:** list shortcuts `--take`, `--skip`, `--sort field:asc|desc` and `--filter` fold into a list's `options` input (Vendure's list queries), shown in its help; `--version` works under any name; a computer without a manifest says so instead of a stack trace.
