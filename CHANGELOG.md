@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4 (2026-12-28)
+
+- **`… | view` with a slow command before it** (a screenshot): `view` reads stdin as it arrives instead of all at once, which failed with EAGAIN on a pipe that wasn't ready; a closed pipe ends the toolkit's output quietly instead of crashing with EPIPE.
+
 ## 0.2.3 (2026-12-28)
 
 - **`previewScreenshot`**: a picture of one page of a revision's preview, phone or desktop (the `screenshot` resolver option), so agents can look at their work with `<tool> … -q | view`.

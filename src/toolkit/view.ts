@@ -11,11 +11,18 @@ export const PER_COMMAND = 8;
  * `view <paths | globs | -> `: marks pictures for the model to see. The server attaches them to the command's result
  * when the command ends. Paths also come from stdin (`… -q | view`).
  */
-export function view(config: ToolkitConfig, args: string[], out: (text: string) => void = text => process.stdout.write(`${text}\n`)): number {
+/** Everything on stdin, read as it arrives: a slow command before the pipe (a screenshot) mustn't look like an empty one. */
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export async function view(config: ToolkitConfig, args: string[], out: (text: string) => void = text => process.stdout.write(`${text}\n`)): Promise<number> {
   if (!config.viewList) throw new ToolkitError('view only works inside a workspace command (KABOO_WORKSPACE_VIEW is not set)');
   const fromStdin = args.length === 0 || args.includes('-');
   const named = args.filter(arg => arg !== '-');
-  if (fromStdin && !process.stdin.isTTY) named.push(...readFileSync(0, 'utf8').split('\n').map(line => line.trim()).filter(Boolean));
+  if (fromStdin && !process.stdin.isTTY) named.push(...(await readStdin()).split('\n').map(line => line.trim()).filter(Boolean));
   if (!named.length) throw new ToolkitError('Usage: view <picture …> (paths, globs, or paths on stdin)', EXIT.usage);
 
   const paths = named.flatMap(item => (/[*?[]/.test(item) ? globSync(item) : [item])).map(item => resolve(item));

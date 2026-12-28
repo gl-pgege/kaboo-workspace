@@ -41,6 +41,12 @@ async function main(): Promise<number> {
   return run(readManifest(config.manifestPath), config, args);
 }
 
+// A pipe closed by the reader (`… | head`) ends the output; it isn't a failure of the command.
+process.stdout.on('error', error => {
+  if ((error as NodeJS.ErrnoException).code === 'EPIPE') process.exit(process.exitCode ?? 0);
+  throw error;
+});
+
 main().then(
   code => {
     process.exitCode = code;

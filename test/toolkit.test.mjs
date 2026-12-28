@@ -233,6 +233,19 @@ test('view records pictures for the server and skips everything else; paths also
   assert.equal((await eos(['view', join(home, 'a.png')], { env: { KABOO_WORKSPACE_VIEW: '' } })).code, 1);
 });
 
+test('view waits for a slow command before the pipe', async () => {
+  const list = join(home, 'view-slow.txt');
+  writeFileSync(join(home, 'b.png'), PNG);
+  const viewer = spawn(process.execPath, [main, 'view'], { cwd: home, env: { ...process.env, HOME: home, KABOO_WORKSPACE_VIEW: list, KABOO_WORKSPACE_MANIFEST: manifestPath } });
+  let out = '';
+  viewer.stdout.on('data', chunk => (out += chunk));
+  const done = new Promise(resolve => viewer.on('close', resolve));
+  await new Promise(resolve => setTimeout(resolve, 800));
+  viewer.stdin.end(`${join(home, 'b.png')}\n`);
+  assert.equal(await done, 0);
+  assert.match(out, /view: attached .*b\.png/);
+});
+
 test('git credential helper answers with the command token', async () => {
   assert.equal((await eos(['git-credential', 'get'], { input: 'protocol=https\nhost=git.example\n\n' })).out, 'username=x-token\npassword=ct_test');
   assert.equal((await eos(['git-credential', 'store'])).out, '');
