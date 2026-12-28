@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (2026-12-28)
+
+- **Manifest:** overlay `patterns` describe families of generated inputs and arguments (sort and filter inputs, paging options) with globs and `{type}`, `{field}`, `{operation}`, `{arg}` placeholders; exact entries still win. Used by `docs-check` and in generated help.
+
 ## 0.1.1 (2026-12-28)
 
 - **Skills:** `Skill.metadata` keeps the frontmatter's `metadata` as written, for a product's own fields (a display title, say).
