@@ -7,3 +7,4 @@ build/
 .env
 tmp/
 *.tgz
+.test-computers/

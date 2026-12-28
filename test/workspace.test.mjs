@@ -2,7 +2,6 @@ import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { graphql, GraphQLError } from 'graphql';
@@ -48,7 +47,9 @@ class LocalSandbox {
   }
   exec(command, options = {}) {
     // Rewrite the computer's absolute paths to this sandbox's folder, for commands and the tool's environment.
-    const rewrite = text => text.replaceAll('/home/agent', this.map('/home/agent')).replaceAll('/tmp/', `${this.map('/tmp')}/`);
+    // Only paths that start with /home/agent or /tmp/ (at the start or after a space, quote, = or :), in one pass,
+    // so a real folder that merely contains "/tmp/" is left alone.
+    const rewrite = text => text.replace(/(^|[\s'"=:])(\/home\/agent|\/tmp\/)/g, (_, lead, path) => `${lead}${path === '/home/agent' ? this.map('/home/agent') : `${this.map('/tmp')}/`}`);
     const env = Object.fromEntries(Object.entries({ ...this.env, ...options.env }).map(([key, value]) => [key, rewrite(String(value))]));
     return new Promise(resolve => {
       const child = spawn('bash', ['-c', rewrite(command)], { cwd: options.cwd ? rewrite(options.cwd) : this.map('/home/agent'), env: { ...process.env, PATH: `${this.bin}:${process.env.PATH}`, HOME: this.map('/home/agent'), ...env } });
@@ -81,7 +82,10 @@ let provider;
 const calls = [];
 
 before(async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kw-workspace-')));
+  // A repo-local folder: the system temp folder is /tmp on Linux, which would collide with the computer's own /tmp.
+  const base = new URL('../.test-computers/', import.meta.url).pathname;
+  mkdirSync(base, { recursive: true });
+  const root = realpathSync(mkdtempSync(join(base, 'run-')));
   const bin = join(root, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'eos'), `#!/bin/sh\nexec "${process.execPath}" "${main}" "$@"\n`);
