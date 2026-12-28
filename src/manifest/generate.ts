@@ -1,6 +1,7 @@
 import { getNamedType, isNonNullType, isObjectType, type GraphQLField, type GraphQLSchema } from 'graphql';
 import { VERSION } from '../version';
 import { commandPath, kebab, plural } from './naming';
+import { argDescription } from './overlay';
 import { defaultSelection, defaultValue, directive, directiveArgument, paginated, returnsList, rootFields } from './schema';
 import type { Effect, GenerateOptions, Manifest, ManifestArgument, ManifestCommand } from './types';
 
@@ -27,13 +28,14 @@ export function generateManifest(schema: GraphQLSchema, options: GenerateOptions
     const args: ManifestArgument[] = field.args.map(arg => {
       const argExtra = extra.args?.[arg.name] ?? {};
       const value = defaultValue(arg);
+      const described = arg.description ?? argDescription(options.overlay, field.name, arg.name);
       return {
         name: arg.name,
         flag: kebab(arg.name),
         type: String(arg.type),
         required: isNonNullType(arg.type) && value === undefined,
         ...(value !== undefined ? { defaultValue: value } : {}),
-        ...(arg.description || argExtra.description ? { description: arg.description ?? argExtra.description } : {}),
+        ...(described ? { description: described } : {}),
         ...(directive(arg.astNode, 'upload') || argExtra.upload ? { upload: true } : {}),
       };
     });

@@ -102,3 +102,25 @@ test('naming: linked nouns, verbs on their own, and bulk plurals', async () => {
   assert.deepEqual(commands.deleteCountry.path, ['countries', 'delete']);
   assert.deepEqual(commands.deleteCountries.path, ['countries', 'delete-many']);
 });
+
+test('overlay patterns describe generated families; exact entries win', () => {
+  const sdl = `input ProductSortParameter { name: String createdAt: String }
+input ProductFilterParameter { name: String _and: [ProductFilterParameter!] }
+input ProductListOptions { take: Int skip: Int sort: ProductSortParameter filter: ProductFilterParameter }
+type Query { "Products." products(options: ProductListOptions): Int "Orders." orders(options: ProductListOptions): Int }`;
+  const overlay = {
+    inputs: { ProductSortParameter: { name: 'Sort by the product name.' } },
+    patterns: {
+      inputs: [
+        { type: '*SortParameter', field: '*', description: 'Sort by {field}: ASC or DESC.' },
+        { type: '*FilterParameter', field: '_and', description: 'Every one of these filters must match.' },
+        { type: '*FilterParameter', field: '*', description: 'Only items whose {field} matches this filter.' },
+        { type: '*ListOptions', field: '*', description: 'Paging option {field}.' },
+      ],
+      args: [{ operation: '*', arg: 'options', description: 'Paging, sorting and filtering for {operation}; the first page when left out.' }],
+    },
+  };
+  assert.deepEqual(checkDocs(loadSchema(sdl), { overlay }).problems, []);
+  const manifest = generateManifest(loadSchema(sdl), { tool: 'eos', overlay });
+  assert.equal(manifest.commands.find(command => command.operation === 'orders').args[0].description, 'Paging, sorting and filtering for orders; the first page when left out.');
+});

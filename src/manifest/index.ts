@@ -4,4 +4,5 @@ export { checkDocs, type DocsProblem, type DocsReport } from './docs-check';
 export { generateManifest } from './generate';
 export { commandPath, kebab } from './naming';
 export { loadSchema } from './schema';
+export { argDescription, inputDescription, words } from './overlay';
 export type * from './types';

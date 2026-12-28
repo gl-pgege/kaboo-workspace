@@ -68,6 +68,15 @@ export interface Overlay {
   operations?: Record<string, OverlayOperation>;
   /** Descriptions for input types' fields, by type then field. */
   inputs?: Record<string, Record<string, string>>;
+  /**
+   * Rules for families of generated types and arguments a framework creates (sort and filter inputs, paging options),
+   * so they needn't be described one by one. `*` matches any run of characters; `{type}`, `{field}`, `{operation}` and
+   * `{arg}` in a description become the matched names (a field or argument name in plain words). Exact entries win.
+   */
+  patterns?: {
+    inputs?: Array<{ type: string; field: string; description: string }>;
+    args?: Array<{ operation: string; arg: string; description: string }>;
+  };
 }
 
 export interface GenerateOptions {

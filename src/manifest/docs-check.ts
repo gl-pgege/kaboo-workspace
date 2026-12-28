@@ -1,4 +1,5 @@
 import { getNamedType, isInputObjectType, isNonNullType, type GraphQLInputObjectType, type GraphQLSchema } from 'graphql';
+import { argDescription, inputDescription } from './overlay';
 import { defaultValue, rootFields } from './schema';
 import type { Overlay } from './types';
 
@@ -37,7 +38,7 @@ export function checkDocs(schema: GraphQLSchema, options: { overlay?: Overlay; e
     for (const arg of field.args) {
       argumentCount++;
       const where = `${root}.${field.name}(${arg.name})`;
-      const described = Boolean(arg.description?.trim() || extra?.args?.[arg.name]?.description?.trim());
+      const described = Boolean(arg.description?.trim() || argDescription(overlay, field.name, arg.name)?.trim());
       if (!described) problems.push({ where, message: 'has no description' });
       if (!isNonNullType(arg.type) && defaultValue(arg) === undefined && !described) {
         problems.push({ where, message: 'is optional with no default: declare one, or describe what happens when it is left out' });
@@ -50,7 +51,7 @@ export function checkDocs(schema: GraphQLSchema, options: { overlay?: Overlay; e
   for (const type of inputs.values()) {
     for (const field of Object.values(type.getFields())) {
       inputFields++;
-      if (!field.description?.trim() && !overlay.inputs?.[type.name]?.[field.name]?.trim()) {
+      if (!field.description?.trim() && !inputDescription(overlay, type.name, field.name)?.trim()) {
         problems.push({ where: `${type.name}.${field.name}`, message: 'has no description' });
       }
     }
