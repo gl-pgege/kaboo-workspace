@@ -1,0 +1,356 @@
+import { randomUUID } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, sep } from 'node:path';
+import { git, PRE_RECEIVE } from './git';
+import type { ArtifactRecord, ArtifactStore, ChangeRequestRecord, CheckItem, CheckRecord, LiveRecord, VersionRecord } from './store';
+
+/** The tiers checks run at: every push to a change request, the merge queue, and going live. */
+export type CheckTier = 'push' | 'merge' | 'live';
+
+/** What the product plugs in. */
+export interface ArtifactHooks {
+  /** Run this tier's checks on a commit, checked out at `dir`. Results are kept per commit, so nothing runs twice. */
+  checks?(tier: CheckTier, context: { artifact: ArtifactRecord; commit: string; dir: string }): Promise<CheckItem[]>;
+  /** Build a shareable preview of a change request's latest push. */
+  buildPreview?(context: { artifact: ArtifactRecord; changeRequest: ChangeRequestRecord; commit: string; dir: string }): Promise<void>;
+  /** Put a version live (build and publish it). */
+  deploy?(context: { artifact: ArtifactRecord; version: VersionRecord; dir: string }): Promise<void>;
+  /** Told when main moves, with the open change requests whose files now overlap it. */
+  onMainMoved?(context: { artifact: ArtifactRecord; version: VersionRecord; overlaps: Array<{ changeRequest: ChangeRequestRecord; files: string[] }> }): Promise<void>;
+}
+
+export interface ArtifactsOptions {
+  store: ArtifactStore;
+  /** Where the bare repositories live (EFS, a disk). */
+  root: string;
+  hooks?: ArtifactHooks;
+  /** File extensions refused in every repository (pictures, documents: they belong in the product as files). */
+  refusedExtensions?: string[];
+  /** Open change requests allowed per artifact. */
+  maxOpen?: number;
+}
+
+export class ArtifactError extends Error {
+  constructor(
+    message: string,
+    readonly code: 'not-found' | 'cap' | 'conflict' | 'checks' | 'state' | 'empty',
+    readonly details?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+export type MergeOutcome = { merged: true; version: VersionRecord } | { merged: false; reason: 'conflict'; files: string[] } | { merged: false; reason: 'checks'; items: CheckItem[] } | { merged: false; reason: 'empty' };
+
+const SERVICE_ENV = { KABOO_WORKSPACE_SERVICE: '1' };
+
+/**
+ * Versioned artifacts on plain git. Every artifact is one bare repository whose `main` holds its versions. Work
+ * happens on change requests (`cr/<n>-<title>` branches the service opens); merging one combines it with the latest
+ * `main`, runs the merge checks on the result, and lands it as one squashed commit: the next version. Which version
+ * is live is a separate pointer per owner, set only through `setLive`, past the live checks.
+ */
+export class Artifacts {
+  private readonly queue = new Map<string, Promise<unknown>>();
+  private readonly maxOpen: number;
+
+  constructor(private readonly options: ArtifactsOptions) {
+    this.maxOpen = options.maxOpen ?? 20;
+  }
+
+  repoPath(artifactId: string): string {
+    return join(this.options.root, `${artifactId}.git`);
+  }
+
+  /** A new artifact: its repository, with the given files as v1. */
+  async create(owner: string, name: string, files: Record<string, string | Buffer>, author: string, parentId?: string): Promise<ArtifactRecord> {
+    if (!Object.keys(files).length) throw new ArtifactError('An artifact starts with at least one file', 'empty');
+    const artifact: ArtifactRecord = { id: randomUUID(), owner, name, parentId, createdAt: new Date() };
+    const repo = this.repoPath(artifact.id);
+    await mkdir(repo, { recursive: true });
+    await git(['init', '--bare', '--initial-branch=main', repo]);
+    await git(['config', 'receive.denyNonFastForwards', 'false'], { cwd: repo });
+    await git(['config', 'http.receivepack', 'true'], { cwd: repo });
+    await writeFile(join(repo, 'hooks', 'pre-receive'), PRE_RECEIVE);
+    await chmod(join(repo, 'hooks', 'pre-receive'), 0o755);
+    await writeFile(join(repo, 'kaboo-workspace-refused'), (this.options.refusedExtensions ?? []).join('\n'));
+    await writeFile(join(repo, 'kaboo-workspace-open'), '');
+    const dir = await this.scratch();
+    try {
+      await git(['init', '--initial-branch=main', dir]);
+      for (const [path, data] of Object.entries(files)) {
+        await mkdir(dirname(join(dir, path)), { recursive: true });
+        await writeFile(join(dir, path), data);
+      }
+      await git(['add', '-A'], { cwd: dir });
+      await git(['commit', '-q', '-m', name], { cwd: dir, env: authorEnv(author) });
+      await git(['push', '-q', repo, 'main'], { cwd: dir, env: SERVICE_ENV });
+      const commit = (await git(['rev-parse', 'HEAD'], { cwd: dir })).trim();
+      await this.options.store.createArtifact(artifact);
+      await this.options.store.createVersion({ artifactId: artifact.id, number: 1, commit, title: name, author, createdAt: new Date() });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    return artifact;
+  }
+
+  /** A copy of an artifact's latest version as a new artifact (its own history starts at v1). */
+  async duplicate(artifactId: string, name: string, author: string): Promise<ArtifactRecord> {
+    const artifact = await this.artifact(artifactId);
+    const files = await this.files(artifactId, 'main');
+    return this.create(artifact.owner, name, files, author, artifactId);
+  }
+
+  /** Every file of a commit or branch, path → bytes. */
+  async files(artifactId: string, revision: string): Promise<Record<string, Buffer>> {
+    const dir = await this.checkout(artifactId, revision);
+    try {
+      const out: Record<string, Buffer> = {};
+      for (const path of await walk(dir)) out[relative(dir, path).split(sep).join('/')] = await readFile(path);
+      return out;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  async openChangeRequest(artifactId: string, title: string, openedBy: string): Promise<ChangeRequestRecord> {
+    return this.serial(artifactId, async () => {
+      const artifact = await this.artifact(artifactId);
+      const open = await this.options.store.changeRequests(artifactId, 'open');
+      if (open.length >= this.maxOpen) throw new ArtifactError(`${artifact.name} already has ${open.length} open change requests (the most is ${this.maxOpen}); merge or close one first`, 'cap');
+      const number = await this.options.store.nextChangeRequestNumber(artifactId);
+      const branch = `cr/${number}-${slug(title)}`;
+      const repo = this.repoPath(artifactId);
+      const base = (await git(['rev-parse', 'refs/heads/main'], { cwd: repo })).trim();
+      await git(['update-ref', `refs/heads/${branch}`, base], { cwd: repo });
+      const now = new Date();
+      const cr: ChangeRequestRecord = { id: randomUUID(), artifactId, number, title: title.trim().slice(0, 200), branch, status: 'open', openedBy, baseCommit: base, createdAt: now, updatedAt: now };
+      await this.options.store.createChangeRequest(cr);
+      await this.writeOpenList(artifactId);
+      return cr;
+    });
+  }
+
+  async closeChangeRequest(artifactId: string, number: number): Promise<ChangeRequestRecord> {
+    return this.serial(artifactId, async () => {
+      const cr = await this.changeRequest(artifactId, number);
+      if (cr.status !== 'open') throw new ArtifactError(`cr/${number} is ${cr.status}`, 'state');
+      // Keep its work under a hidden ref so it can be reopened.
+      const repo = this.repoPath(artifactId);
+      await git(['update-ref', `refs/kaboo-workspace/closed/${number}`, `refs/heads/${cr.branch}`], { cwd: repo });
+      await git(['update-ref', '-d', `refs/heads/${cr.branch}`], { cwd: repo });
+      await this.options.store.updateChangeRequest(cr.id, { status: 'closed', updatedAt: new Date() });
+      await this.writeOpenList(artifactId);
+      return { ...cr, status: 'closed' };
+    });
+  }
+
+  async reopenChangeRequest(artifactId: string, number: number): Promise<ChangeRequestRecord> {
+    return this.serial(artifactId, async () => {
+      const cr = await this.changeRequest(artifactId, number);
+      if (cr.status !== 'closed') throw new ArtifactError(`cr/${number} is ${cr.status}`, 'state');
+      const open = await this.options.store.changeRequests(artifactId, 'open');
+      if (open.length >= this.maxOpen) throw new ArtifactError(`Too many open change requests (the most is ${this.maxOpen})`, 'cap');
+      const repo = this.repoPath(artifactId);
+      await git(['update-ref', `refs/heads/${cr.branch}`, `refs/kaboo-workspace/closed/${number}`], { cwd: repo });
+      await this.options.store.updateChangeRequest(cr.id, { status: 'open', updatedAt: new Date() });
+      await this.writeOpenList(artifactId);
+      return { ...cr, status: 'open' };
+    });
+  }
+
+  /**
+   * After a push to a change request (the git HTTP handler calls it): runs the push checks and builds its preview.
+   * Failures never block the push; they're recorded against the commit.
+   */
+  async pushed(artifactId: string, branch: string): Promise<{ changeRequest: ChangeRequestRecord; commit: string; checks: CheckItem[] } | null> {
+    const artifact = await this.artifact(artifactId);
+    const cr = (await this.options.store.changeRequests(artifactId, 'open')).find(item => item.branch === branch);
+    if (!cr) return null;
+    const commit = (await git(['rev-parse', `refs/heads/${branch}`], { cwd: this.repoPath(artifactId) })).trim();
+    await this.options.store.updateChangeRequest(cr.id, { updatedAt: new Date() });
+    const dir = await this.checkout(artifactId, commit);
+    try {
+      const checks = await this.runChecks('push', artifact, commit, dir);
+      await this.options.hooks?.buildPreview?.({ artifact, changeRequest: cr, commit, dir }).catch(() => undefined);
+      return { changeRequest: cr, commit, checks };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * The merge queue, one merge at a time per artifact: combine the change request with the latest main, run the
+   * merge checks on the result, and land it as one squashed commit (the next version). A conflict or a blocking
+   * failure leaves main where it was and says why.
+   */
+  async merge(artifactId: string, number: number, mergedBy: string): Promise<MergeOutcome> {
+    return this.serial(artifactId, async () => {
+      const artifact = await this.artifact(artifactId);
+      const cr = await this.changeRequest(artifactId, number);
+      if (cr.status !== 'open') throw new ArtifactError(`cr/${number} is ${cr.status}`, 'state');
+      const repo = this.repoPath(artifactId);
+      const dir = await this.scratch();
+      try {
+        await git(['clone', '-q', '--no-hardlinks', repo, dir]);
+        await git(['checkout', '-q', 'main'], { cwd: dir });
+        try {
+          await git(['merge', '--squash', `origin/${cr.branch}`], { cwd: dir });
+        } catch {
+          const files = (await git(['diff', '--name-only', '--diff-filter=U'], { cwd: dir })).split('\n').filter(Boolean);
+          return { merged: false, reason: 'conflict', files };
+        }
+        if (!(await git(['status', '--porcelain'], { cwd: dir })).trim()) return { merged: false, reason: 'empty' };
+        await git(['commit', '-q', '-m', `${cr.title} (cr/${cr.number})`], { cwd: dir, env: authorEnv(mergedBy) });
+        const commit = (await git(['rev-parse', 'HEAD'], { cwd: dir })).trim();
+        const items = await this.runChecks('merge', artifact, commit, dir);
+        const blocking = items.filter(item => item.blocks && item.status === 'failed');
+        if (blocking.length) return { merged: false, reason: 'checks', items };
+        await git(['push', '-q', 'origin', 'HEAD:refs/heads/main'], { cwd: dir, env: SERVICE_ENV });
+        const number_ = ((await this.options.store.versions(artifactId))[0]?.number ?? 0) + 1;
+        const version: VersionRecord = { artifactId, number: number_, commit, title: cr.title, changeRequest: cr.number, author: mergedBy, createdAt: new Date() };
+        await this.options.store.createVersion(version);
+        await git(['push', '-q', 'origin', `:refs/heads/${cr.branch}`], { cwd: dir, env: SERVICE_ENV });
+        await this.options.store.updateChangeRequest(cr.id, { status: 'merged', mergedVersion: number_, updatedAt: new Date() });
+        await this.writeOpenList(artifactId);
+        await this.options.hooks?.onMainMoved?.({ artifact, version, overlaps: await this.overlaps(artifactId, version) }).catch(() => undefined);
+        return { merged: true, version };
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  /** Open change requests whose changed files overlap what the latest version changed. */
+  async overlaps(artifactId: string, version: VersionRecord): Promise<Array<{ changeRequest: ChangeRequestRecord; files: string[] }>> {
+    const repo = this.repoPath(artifactId);
+    const changedOnMain = new Set((await git(['diff', '--name-only', `${version.commit}^`, version.commit], { cwd: repo })).split('\n').filter(Boolean));
+    const out: Array<{ changeRequest: ChangeRequestRecord; files: string[] }> = [];
+    for (const cr of await this.options.store.changeRequests(artifactId, 'open')) {
+      const base = (await git(['merge-base', `refs/heads/${cr.branch}`, `${version.commit}^`], { cwd: repo })).trim();
+      const files = (await git(['diff', '--name-only', base, `refs/heads/${cr.branch}`], { cwd: repo })).split('\n').filter(file => file && changedOnMain.has(file));
+      if (files.length) out.push({ changeRequest: cr, files });
+    }
+    return out;
+  }
+
+  /**
+   * Puts a version live for its owner, past the live checks: a blocking failure stops it, unless every such failure
+   * may be overridden and the caller overrides it (recorded on the live pointer). Rolling back is setting an older
+   * version; switching artifacts is setting another artifact's version.
+   */
+  async setLive(artifactId: string, versionNumber: number, setBy: string, options: { override?: boolean } = {}): Promise<{ live: LiveRecord; items: CheckItem[] }> {
+    const artifact = await this.artifact(artifactId);
+    const version = await this.options.store.getVersion(artifactId, versionNumber);
+    if (!version) throw new ArtifactError(`${artifact.name} has no v${versionNumber}`, 'not-found');
+    const dir = await this.checkout(artifactId, version.commit);
+    try {
+      const items = await this.runChecks('live', artifact, version.commit, dir);
+      const blocking = items.filter(item => item.blocks && item.status === 'failed');
+      const hard = blocking.filter(item => !item.overridable);
+      if (hard.length || (blocking.length && !options.override)) {
+        throw new ArtifactError(`v${versionNumber} can't go live: ${blocking.map(item => item.name).join(', ')} failed`, 'checks', items);
+      }
+      await this.options.hooks?.deploy?.({ artifact, version, dir });
+      const live: LiveRecord = { owner: artifact.owner, artifactId, version: versionNumber, commit: version.commit, setBy, overrides: blocking.map(item => item.name), setAt: new Date() };
+      await this.options.store.setLive(live);
+      return { live, items };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  getLive(owner: string): Promise<LiveRecord | null> {
+    return this.options.store.getLive(owner);
+  }
+
+  versions(artifactId: string): Promise<VersionRecord[]> {
+    return this.options.store.versions(artifactId);
+  }
+
+  changeRequests(artifactId: string, status?: ChangeRequestRecord['status']): Promise<ChangeRequestRecord[]> {
+    return this.options.store.changeRequests(artifactId, status);
+  }
+
+  /** Check results kept for a commit and tier, if they ran. */
+  checks(artifactId: string, commit: string, tier: CheckTier): Promise<CheckRecord | null> {
+    return this.options.store.getCheck(artifactId, commit, tier);
+  }
+
+  private async runChecks(tier: CheckTier, artifact: ArtifactRecord, commit: string, dir: string): Promise<CheckItem[]> {
+    const kept = await this.options.store.getCheck(artifact.id, commit, tier);
+    if (kept && !kept.items.some(item => item.status === 'couldnt')) return kept.items;
+    if (!this.options.hooks?.checks) return [];
+    let items: CheckItem[];
+    try {
+      items = await this.options.hooks.checks(tier, { artifact, commit, dir });
+    } catch (error) {
+      // A checker that couldn't run isn't a failure: say so, and let the next attempt run it again.
+      items = [{ name: `${tier} checks`, status: 'couldnt', message: (error as Error).message, blocks: false }];
+    }
+    await this.options.store.putCheck({ artifactId: artifact.id, commit, tier, items, createdAt: new Date() });
+    return items;
+  }
+
+  private async artifact(id: string): Promise<ArtifactRecord> {
+    const artifact = await this.options.store.getArtifact(id);
+    if (!artifact) throw new ArtifactError(`No artifact ${id}`, 'not-found');
+    return artifact;
+  }
+
+  private async changeRequest(artifactId: string, number: number): Promise<ChangeRequestRecord> {
+    const cr = await this.options.store.getChangeRequest(artifactId, number);
+    if (!cr) throw new ArtifactError(`No cr/${number}`, 'not-found');
+    return cr;
+  }
+
+  private async writeOpenList(artifactId: string): Promise<void> {
+    const open = await this.options.store.changeRequests(artifactId, 'open');
+    await writeFile(join(this.repoPath(artifactId), 'kaboo-workspace-open'), open.map(cr => cr.branch).join('\n') + (open.length ? '\n' : ''));
+  }
+
+  private async checkout(artifactId: string, revision: string): Promise<string> {
+    const dir = await this.scratch();
+    await git(['--git-dir', this.repoPath(artifactId), `--work-tree=${dir}`, 'checkout', '-f', revision, '--', '.']);
+    return dir;
+  }
+
+  private scratch(): Promise<string> {
+    return mkdtemp(join(tmpdir(), 'kaboo-workspace-'));
+  }
+
+  /** One operation at a time per artifact (the merge queue). Across several server processes, add a database lock. */
+  private serial<T>(artifactId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.queue.get(artifactId) ?? Promise.resolve();
+    const next = previous.then(work, work);
+    this.queue.set(artifactId, next.catch(() => undefined));
+    return next;
+  }
+}
+
+function slug(title: string): string {
+  return (
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40)
+      .replace(/-+$/, '') || 'change'
+  );
+}
+
+function authorEnv(author: string): Record<string, string> {
+  return { GIT_AUTHOR_NAME: author.slice(0, 100), GIT_AUTHOR_EMAIL: `${author.replace(/[^\w.+-]/g, '_').slice(0, 60)}@kaboo-workspace.invalid` };
+}
+
+async function walk(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.name === '.git') continue;
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...(await walk(path)));
+    else if ((await stat(path)).isFile()) out.push(path);
+  }
+  return out;
+}

@@ -1,0 +1,131 @@
+import { spawn } from 'node:child_process';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { git } from './git';
+import type { Artifacts } from './service';
+
+export interface GitHandlerOptions {
+  artifacts: Artifacts;
+  /**
+   * Who is asking and whether they may: the product resolves the password git sends (the command token) and checks
+   * its own permissions. Return a name for the push log, or null to refuse.
+   */
+  authorize(request: { token: string; artifactId: string; write: boolean }): Promise<{ user: string } | null>;
+  /** The URL prefix the handler is mounted at (default `/git`): repositories are `<prefix>/<artifactId>.git`. */
+  prefix?: string;
+  /** Called after a push lands on a change request, with what the service did (checks, preview). */
+  onPushed?(result: Awaited<ReturnType<Artifacts['pushed']>>): void;
+}
+
+/**
+ * Git over HTTP for computers, through git's own `git http-backend`, behind the product's sign-in. Clones and fetches
+ * need read access, pushes need write access; the repository's pre-receive hook enforces the branch rules either way.
+ * Mount it on any Node server: `server.on('request', handler)` or as Express middleware.
+ */
+export function gitHandler(options: GitHandlerOptions): (request: IncomingMessage, response: ServerResponse, next?: () => void) => Promise<void> {
+  const prefix = (options.prefix ?? '/git').replace(/\/$/, '');
+  return async (request, response, next) => {
+    const url = new URL(request.url ?? '/', 'http://localhost');
+    if (!url.pathname.startsWith(`${prefix}/`)) {
+      if (next) next();
+      else respond(response, 404, 'Not found');
+      return;
+    }
+    const path = url.pathname.slice(prefix.length);
+    const match = /^\/([A-Za-z0-9-]+)\.git(\/.*)$/.exec(path);
+    if (!match) return respond(response, 404, 'Not found');
+    const [, artifactId, rest] = match;
+    const write = url.searchParams.get('service') === 'git-receive-pack' || rest === '/git-receive-pack';
+    const token = basicPassword(request.headers.authorization);
+    if (!token) {
+      response.setHeader('WWW-Authenticate', 'Basic realm="kaboo-workspace"');
+      return respond(response, 401, 'Sign in with the command token as the password');
+    }
+    const who = await options.authorize({ token, artifactId, write });
+    if (!who) return respond(response, 403, write ? 'You may not push to this repository' : 'You may not read this repository');
+
+    const before = write ? await branchHeads(options.artifacts.repoPath(artifactId)) : null;
+    const status = await backend(request, response, {
+      GIT_PROJECT_ROOT: options.artifacts.repoPath(artifactId).replace(/\/[^/]+\.git$/, ''),
+      GIT_HTTP_EXPORT_ALL: '1',
+      PATH_INFO: `/${artifactId}.git${rest}`,
+      REQUEST_METHOD: request.method ?? 'GET',
+      QUERY_STRING: url.search.slice(1),
+      CONTENT_TYPE: request.headers['content-type'] ?? '',
+      // git may compress the request body and speak protocol v2; http-backend reads both from these.
+      HTTP_CONTENT_ENCODING: String(request.headers['content-encoding'] ?? ''),
+      GIT_PROTOCOL: String(request.headers['git-protocol'] ?? ''),
+      REMOTE_USER: who.user,
+      REMOTE_ADDR: request.socket.remoteAddress ?? '',
+      // Pushes over HTTP never carry the service's mark: main stays merge-only.
+      KABOO_WORKSPACE_SERVICE: '',
+    });
+    if (write && before && status === 0 && rest === '/git-receive-pack') {
+      const after = await branchHeads(options.artifacts.repoPath(artifactId));
+      for (const [branch, commit] of after) {
+        if (branch.startsWith('cr/') && before.get(branch) !== commit) {
+          void options.artifacts.pushed(artifactId, branch).then(result => options.onPushed?.(result), () => undefined);
+        }
+      }
+    }
+  };
+}
+
+function respond(response: ServerResponse, status: number, message: string): void {
+  response.statusCode = status;
+  response.setHeader('content-type', 'text/plain; charset=utf-8');
+  response.end(`${message}\n`);
+}
+
+function basicPassword(header: string | undefined): string | null {
+  if (!header?.startsWith('Basic ')) return null;
+  const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
+  const colon = decoded.indexOf(':');
+  return colon === -1 ? null : decoded.slice(colon + 1) || null;
+}
+
+async function branchHeads(repo: string): Promise<Map<string, string>> {
+  const out = await git(['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads/'], { cwd: repo }).catch(() => '');
+  return new Map(out.split('\n').filter(Boolean).map(line => line.split(' ') as [string, string]));
+}
+
+/** Runs `git http-backend` as a CGI program: the request body in, CGI headers and body out. */
+function backend(request: IncomingMessage, response: ServerResponse, env: Record<string, string>): Promise<number> {
+  return new Promise(resolve => {
+    const child = spawn('git', ['http-backend'], { env: { ...process.env, ...env, GIT_CONFIG_NOSYSTEM: '1' } });
+    let headerBuffer = Buffer.alloc(0);
+    let headersDone = false;
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (headersDone) {
+        response.write(chunk);
+        return;
+      }
+      headerBuffer = Buffer.concat([headerBuffer, chunk]);
+      const end = headerBuffer.indexOf('\r\n\r\n');
+      const endLf = end === -1 ? headerBuffer.indexOf('\n\n') : -1;
+      if (end === -1 && endLf === -1) return;
+      const split = end !== -1 ? end : endLf;
+      const head = headerBuffer.subarray(0, split).toString('utf8');
+      const body = headerBuffer.subarray(split + (end !== -1 ? 4 : 2));
+      headersDone = true;
+      for (const line of head.split(/\r?\n/)) {
+        const colon = line.indexOf(':');
+        if (colon === -1) continue;
+        const name = line.slice(0, colon).trim();
+        const value = line.slice(colon + 1).trim();
+        if (name.toLowerCase() === 'status') response.statusCode = Number.parseInt(value, 10);
+        else response.setHeader(name, value);
+      }
+      if (body.length) response.write(body);
+    });
+    let stderr = '';
+    child.stderr.on('data', chunk => (stderr += chunk));
+    child.on('close', code => {
+      if (!headersDone) {
+        response.statusCode = 500;
+        response.end(stderr || 'git http-backend failed');
+      } else response.end();
+      resolve(code ?? 1);
+    });
+    request.pipe(child.stdin);
+  });
+}

@@ -15,7 +15,7 @@
 const VERBS = [
   'create', 'update', 'delete', 'remove', 'add', 'set', 'assign', 'unassign', 'cancel', 'refund', 'settle',
   'transition', 'move', 'duplicate', 'import', 'export', 'archive', 'restore', 'publish', 'unpublish', 'merge',
-  'close', 'open', 'start', 'complete', 'abort', 'run', 'decide', 'revoke', 'grant', 'reindex', 'send', 'request',
+  'close', 'open', 'reopen', 'start', 'complete', 'abort', 'run', 'decide', 'revoke', 'grant', 'reindex', 'send', 'request',
   'verify', 'check', 'apply', 'adjust', 'modify', 'save', 'promote', 'generate', 'make', 'edit', 'upload',
   'download', 'search', 'get', 'list', 'connect', 'disconnect', 'invite', 'accept', 'decline', 'reset', 'register',
   'login', 'logout', 'authenticate', 'flush', 'deploy', 'rollBack', 'rollback', 'format', 'rename', 'sync', 'schedule', 'upgrade',

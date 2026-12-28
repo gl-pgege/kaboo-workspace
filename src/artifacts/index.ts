@@ -1,2 +1,10 @@
-/** Versioned artifacts on git: change requests, merge queue, versions and the live pointer. Under construction: see the README for the plan. */
+/**
+ * Versioned artifacts on plain git: change requests, a merge queue that checks the combined result, squash merges as
+ * numbered versions, a live pointer per owner, and git over HTTP for computers behind the product's sign-in.
+ */
 export { VERSION } from '../version';
+export { Artifacts, ArtifactError, type ArtifactHooks, type ArtifactsOptions, type CheckTier, type MergeOutcome } from './service';
+export { gitHandler, type GitHandlerOptions } from './http';
+export { MemoryArtifactStore, type ArtifactRecord, type ArtifactStore, type ChangeRequestRecord, type ChangeRequestStatus, type CheckItem, type CheckRecord, type CheckStatus, type LiveRecord, type VersionRecord } from './store';
+export { PRE_RECEIVE } from './git';
+export { ARTIFACTS_SDL, artifactsResolvers, type ArtifactAction, type ArtifactsResolverOptions } from './graphql';
