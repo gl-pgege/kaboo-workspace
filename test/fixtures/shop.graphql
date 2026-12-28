@@ -1,6 +1,7 @@
 directive @effect(kind: String!) on FIELD_DEFINITION
 directive @upload on ARGUMENT_DEFINITION
 directive @download on FIELD_DEFINITION
+scalar Upload
 
 "A product for sale."
 type Product { id: ID! name: String! price: Int! tags: [String!]! variants: [Variant!]! }
@@ -34,7 +35,7 @@ type Mutation {
   "Change several products at once."
   updateProducts("What to change, one entry per product." input: [UpdateProductInput!]!): [Product!]!
   "Upload a file to the chat."
-  addFile("A local file." file: String! @upload, note: String): FileCopy!
+  addFile("A local file." file: Upload! @upload, note: String): FileCopy!
   "Take a preview screenshot; changes nothing."
   shootPreview("The page." path: String!): Preview! @effect(kind: "read")
   refundOrder(id: ID!, amount: Int): Boolean

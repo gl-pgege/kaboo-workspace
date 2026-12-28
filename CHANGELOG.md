@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Manifest:** `kaboo-workspace manifest` turns a GraphQL schema (SDL, so directives count: `@effect`, `@upload`, `@download`) plus an overlay into a command manifest: deterministic command words from operation names (`updateProducts` → `products update-many`, `assignAssetsToChannel` → `assets assign-to-channel`), flags with types and defaults, default selections, paging and downloads. `kaboo-workspace docs-check` fails on undocumented operations, arguments and input fields.
+- **Toolkit:** the runner a product names (`eos`): help, groups and search from the manifest; tables by default, `--json`, `--jsonl`, `--fields`; `--all` and `--limit` paging (top-level or `options` take/skip); `--from` JSON Lines, JSON or CSV into a list argument in one call; uploads as GraphQL multipart requests; downloads to `files/<id>-<name>` (read-only) or fixed paths under `work/<group>/`, with `--out` and `-q`; `api query|mutation` for anything else; exit codes 0, 1, 2 and 3 (refused). `view` marks pictures for the model; `git-credential-kaboo` answers git with the command token. One executable, its role picked by the name it runs as.
+
 ## 0.0.1 (2026-12-28)
 
 - First release from CI: the package and its entry points (`/server`, `/approvals`, `/artifacts`, `/skills`, `/manifest`) and the `kaboo-workspace` command, all placeholders for now, plus the toolkit executable for Linux x64 and arm64 on the GitHub release. Published with npm Trusted Publishing and provenance.
