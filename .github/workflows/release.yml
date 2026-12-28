@@ -1,0 +1,112 @@
+# Publishes to npm when main has a version that npm doesn't: a release is the "chore: release X.Y.Z" commit
+# (version and changelog). Any other push stops at the gate.
+#
+# Credentials: npm Trusted Publishing (GitHub's OIDC token; no secret to store or rotate). One-time setup on
+# npmjs.com, package settings -> Trusted Publisher -> GitHub Actions: this repo, workflow release.yml, environment
+# release. The toolkit executables (Linux x64 and arm64) are attached to the GitHub release for sandbox images.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # Re-run a release that failed after the gate (for example, before Trusted Publishing was set up).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if npm view "$name@$version" version > /dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "$name@$version is already published, skipping" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "$name@$version is new: publishing" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  ci:
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  toolkit:
+    needs: [gate, ci]
+    if: needs.gate.outputs.publish == 'true'
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: corepack enable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: yarn
+      - run: yarn install --immutable
+      - run: yarn build:toolkit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toolkit-${{ matrix.runner }}
+          path: build/kaboo-workspace-toolkit-*
+          if-no-files-found: error
+
+  publish:
+    needs: [gate, ci, toolkit]
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write # the tag and the GitHub release
+      id-token: write # npm Trusted Publishing and provenance
+    steps:
+      - uses: actions/checkout@v7
+      - run: corepack enable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: yarn
+          registry-url: https://registry.npmjs.org
+      - run: yarn install --immutable
+      # Trusted Publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@^11.5.1
+      # prepack builds before the tarball is made.
+      - run: npm publish --provenance --access public
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: toolkit-*
+          path: toolkit
+          merge-multiple: true
+      - name: Tag and GitHub release, with this version's changelog and the toolkit executables
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          node -e '
+            const text = require("fs").readFileSync("CHANGELOG.md", "utf8");
+            const version = process.env.VERSION.replace(/\./g, "\\.");
+            const match = text.match(new RegExp(`^## \\[?v?${version}\\]?[^\\n]*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, "m"));
+            require("fs").writeFileSync("notes.md", match ? match[1].trim() : "See CHANGELOG.md.");
+          '
+          if ! git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            git tag "v$VERSION" && git push origin "v$VERSION"
+          fi
+          gh release view "v$VERSION" > /dev/null 2>&1 || gh release create "v$VERSION" --title "v$VERSION" --notes-file notes.md
+          gh release upload "v$VERSION" toolkit/kaboo-workspace-toolkit-* --clobber

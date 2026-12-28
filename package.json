@@ -1,0 +1,71 @@
+{
+  "name": "@pgege/kaboo-workspace",
+  "version": "0.0.0",
+  "description": "A computer for every agent chat: sandboxes on any provider, one generated command-line tool against your GraphQL services, versioned artifacts with change requests, approvals and skills.",
+  "license": "MIT",
+  "author": "gl-pgege",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gl-pgege/kaboo-workspace.git"
+  },
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "default": "./dist/server/index.js"
+    },
+    "./approvals": {
+      "types": "./dist/approvals/index.d.ts",
+      "default": "./dist/approvals/index.js"
+    },
+    "./artifacts": {
+      "types": "./dist/artifacts/index.d.ts",
+      "default": "./dist/artifacts/index.js"
+    },
+    "./skills": {
+      "types": "./dist/skills/index.d.ts",
+      "default": "./dist/skills/index.js"
+    },
+    "./manifest": {
+      "types": "./dist/manifest/index.d.ts",
+      "default": "./dist/manifest/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": "./dist/manifest/cli.js",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "build:toolkit": "node scripts/build-toolkit.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src",
+    "test": "node --test test/*.test.mjs",
+    "prepack": "yarn build"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "esbuild": "0.28.2",
+    "eslint": "9.39.5",
+    "postject": "1.0.0-alpha.6",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.71.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "packageManager": "yarn@4.18.1"
+}
