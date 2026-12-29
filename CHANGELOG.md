@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.8 (2026-12-29)
+
+- **Commands over 100 KB run on Docker and E2B** (a big heredoc): they go through a script file, as both cap a command's length.
+- **A contract test for the sandbox adapters** (`test/providers.contract.test.mjs`): commands, exit codes, environment, streaming, time limits, files and kill, against Docker and, with `E2B_API_KEY`, E2B.
+
 ## 0.3.7 (2026-12-29)
 
 - **Who pushed:** `authorize` may return a `context`; `onPushed` and `describePush` get the pusher (`user` and that context), so a product can credit the push to the person and run behind the command.

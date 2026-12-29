@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import type { CreateOptions, ExecOptions, ExecResult, Sandbox, SandboxProvider } from '../sandbox';
 
@@ -41,6 +42,8 @@ export class DockerProvider implements SandboxProvider {
   }
 }
 
+const LONG_COMMAND = 100_000;
+
 class DockerSandbox implements Sandbox {
   constructor(
     readonly id: string,
@@ -48,7 +51,13 @@ class DockerSandbox implements Sandbox {
     private readonly user?: string,
   ) {}
 
-  exec(command: string, options: ExecOptions = {}): Promise<ExecResult> {
+  async exec(command: string, options: ExecOptions = {}): Promise<ExecResult> {
+    // Linux caps one argument at 128 KB: a longer command (a big heredoc) runs from a script file instead.
+    if (Buffer.byteLength(command) > LONG_COMMAND) {
+      const script = `/tmp/kaboo-workspace-command-${randomUUID()}.sh`;
+      await this.writeFile(script, command);
+      return this.exec(`bash -l ${script}; code=$?; rm -f ${script}; exit $code`, options);
+    }
     const args = ['exec', '-i'];
     if (this.user) args.push('-u', this.user);
     if (options.cwd) args.push('-w', options.cwd);

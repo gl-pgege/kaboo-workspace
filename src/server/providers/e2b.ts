@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Sandbox as E2BSandbox } from 'e2b';
 import type { CreateOptions, ExecOptions, ExecResult, Sandbox, SandboxProvider } from '../sandbox';
 
@@ -21,6 +22,7 @@ export interface E2BOptions {
 }
 
 const DEFAULT_IDLE_MS = 5 * 60_000;
+const LONG_COMMAND = 100_000;
 
 async function sdk(): Promise<{ Sandbox: typeof E2BSandbox }> {
   try {
@@ -70,6 +72,12 @@ class E2BWorkspace implements Sandbox {
   }
 
   async exec(command: string, options: ExecOptions = {}): Promise<ExecResult> {
+    // The process starter caps the command's length: a longer one (a big heredoc) runs from a script file.
+    if (Buffer.byteLength(command) > LONG_COMMAND) {
+      const script = `/tmp/kaboo-workspace-command-${randomUUID()}.sh`;
+      await this.writeFile(script, command);
+      return this.exec(`bash -l ${script}; code=$?; rm -f ${script}; exit $code`, options);
+    }
     const timeoutMs = options.timeoutMs ?? 15 * 60_000;
     // The command goes in as a heredoc, so its length isn't capped by the kernel's argument limit.
     const line = `bash -l -s <<'__KABOO_WORKSPACE_EOF__'\n${command}\n__KABOO_WORKSPACE_EOF__`;
