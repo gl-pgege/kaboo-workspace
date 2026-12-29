@@ -117,7 +117,7 @@ process.stdin.on('end', () => {
     return { old, new: next, ref };
   });
   const socket = require('node:net').createConnection(socketPath, () => {
-    socket.end(JSON.stringify({ artifactId: process.env.KABOO_WORKSPACE_ARTIFACT, updates }) + '\\n');
+    socket.end(JSON.stringify({ artifactId: process.env.KABOO_WORKSPACE_ARTIFACT, push: process.env.KABOO_WORKSPACE_PUSH, updates }) + '\\n');
   });
   socket.on('data', chunk => process.stdout.write(chunk));
   socket.on('error', error => {

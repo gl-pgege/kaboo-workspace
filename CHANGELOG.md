@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7 (2026-12-29)
+
+- **Who pushed:** `authorize` may return a `context`; `onPushed` and `describePush` get the pusher (`user` and that context), so a product can credit the push to the person and run behind the command.
+
 ## 0.3.6 (2026-12-29)
 
 - **Step labels for the chat:** `toToolResult` adds `structuredContent.kaboo_step` (the step's label, exit code, pictures and skills read), which kaboo-workflows 0.37+ shows as the step's label; the model only reads `content`.

@@ -40,8 +40,8 @@ before(async () => {
   });
   const handler = gitHandler({
     artifacts,
-    authorize: async ({ token, write }) => (token === 'good' || (token === 'reader' && !write) ? { user: 'ann' } : null),
-    onPushed: result => pushes.push(result),
+    authorize: async ({ token, write }) => (token === 'good' || (token === 'reader' && !write) ? { user: 'ann', context: { run: 'run-1' } } : null),
+    onPushed: (result, pusher) => pushes.push({ ...result, pusher }),
   });
   server = createServer((request, response) => handler(request, response));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -98,6 +98,7 @@ test('a change request: push work, checks recorded, merged as one squashed versi
   assert.equal(pushes.length, pushedBefore + 1, pushed.stderr);
   assert.match(pushed.stderr, /remote: cr\/1-bolder-hero at [0-9a-f]{7} checked: *\nremote: passed  types/);
   assert.equal(pushes.at(-1).changeRequest.number, 1);
+  assert.deepEqual(pushes.at(-1).pusher, { user: 'ann', context: { run: 'run-1' } });
   assert.deepEqual(pushes.at(-1).checks.map(item => item.name), ['types']);
   const outcome = await artifacts.merge(artifact.id, 1, 'ann');
   assert.equal(outcome.merged, true);

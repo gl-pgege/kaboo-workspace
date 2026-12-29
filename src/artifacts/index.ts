@@ -4,7 +4,7 @@
  */
 export { VERSION } from '../version';
 export { Artifacts, ArtifactError, type ArtifactHooks, type ArtifactsOptions, type CheckTier, type MergeOutcome } from './service';
-export { describeChecks, gitHandler, type GitHandlerOptions } from './http';
+export { describeChecks, gitHandler, type GitHandlerOptions, type Pusher } from './http';
 export { MemoryArtifactStore, type ArtifactRecord, type ArtifactSettings, type ArtifactStore, type ChangeRequestRecord, type ChangeRequestStatus, type CheckItem, type CheckRecord, type CheckStatus, type LiveRecord, type VersionRecord } from './store';
 export { POST_RECEIVE, PRE_RECEIVE } from './git';
 export { ARTIFACTS_MIGRATION, SqlArtifactStore } from './sql-store';

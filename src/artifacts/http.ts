@@ -12,16 +12,22 @@ export interface GitHandlerOptions {
    * Who is asking and whether they may: the product resolves the password git sends (the command token) and checks
    * its own permissions. Return a name for the push log, or null to refuse.
    */
-  authorize(request: { token: string; artifactId: string; write: boolean }): Promise<{ user: string } | null>;
+  authorize(request: { token: string; artifactId: string; write: boolean }): Promise<{ user: string; context?: Record<string, unknown> } | null>;
   /** The URL prefix the handler is mounted at (default `/git`): repositories are `<prefix>/<artifactId>.git`. */
   prefix?: string;
   /** Called after a push lands on a change request, with what the service did (checks, preview). */
-  onPushed?(result: PushResult): void;
+  onPushed?(result: PushResult, pusher: Pusher): void;
   /**
    * The lines `git push` prints (as `remote:` lines) when a push to a change request has been checked; by default its
    * checks. A product adds its own, such as the preview's address.
    */
-  describePush?(result: PushResult): string[] | Promise<string[]>;
+  describePush?(result: PushResult, pusher: Pusher): string[] | Promise<string[]>;
+}
+
+/** Who pushed: the name and any context the product's `authorize` returned for the request. */
+export interface Pusher {
+  user: string;
+  context: Record<string, unknown>;
 }
 
 type PushResult = NonNullable<Awaited<ReturnType<Artifacts['pushed']>>>;
@@ -38,7 +44,7 @@ export function describeChecks(result: PushResult): string[] {
  * The git server's side of the post-receive hook: a local socket the hook connects to with the pushed branches. Each
  * change request branch is checked (and previewed) before the socket closes, so the push returns when that's done.
  */
-function pushSocket(options: GitHandlerOptions): Promise<string> {
+function pushSocket(options: GitHandlerOptions, pushers: Map<string, Pusher>): Promise<string> {
   const path = join(tmpdir(), `kaboo-workspace-push-${process.pid}-${randomUUID().slice(0, 8)}.sock`);
   // Half-open: the hook ends its side once it has sent the branches, and still reads the report written after.
   const server = createServer({ allowHalfOpen: true }, connection => {
@@ -46,13 +52,14 @@ function pushSocket(options: GitHandlerOptions): Promise<string> {
     connection.on('data', chunk => (input += chunk));
     connection.on('end', async () => {
       try {
-        const { artifactId, updates } = JSON.parse(input) as { artifactId: string; updates: Array<{ old: string; new: string; ref: string }> };
+        const { artifactId, push, updates } = JSON.parse(input) as { artifactId: string; push?: string; updates: Array<{ old: string; new: string; ref: string }> };
+        const pusher = (push && pushers.get(push)) || { user: 'unknown', context: {} };
         for (const update of updates) {
           if (!update.ref.startsWith('refs/heads/cr/') || ZERO.test(update.new)) continue;
           const result = await options.artifacts.pushed(artifactId, update.ref.slice('refs/heads/'.length));
           if (!result) continue;
-          options.onPushed?.(result);
-          const lines = await (options.describePush ?? describeChecks)(result);
+          options.onPushed?.(result, pusher);
+          const lines = await (options.describePush ?? describeChecks)(result, pusher);
           connection.write(`${lines.join('\n')}\n`);
         }
       } catch (error) {
@@ -77,6 +84,8 @@ function pushSocket(options: GitHandlerOptions): Promise<string> {
 export function gitHandler(options: GitHandlerOptions): (request: IncomingMessage, response: ServerResponse, next?: () => void) => Promise<void> {
   const prefix = (options.prefix ?? '/git').replace(/\/$/, '');
   let socket: Promise<string> | undefined;
+  /** Who is pushing, by push request, for the hook's report (the hook runs in another process). */
+  const pushers = new Map<string, Pusher>();
   return async (request, response, next) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
     if (!url.pathname.startsWith(`${prefix}/`)) {
@@ -99,8 +108,10 @@ export function gitHandler(options: GitHandlerOptions): (request: IncomingMessag
 
     if (write) {
       await options.artifacts.ensureHooks(artifactId);
-      socket ??= pushSocket(options);
+      socket ??= pushSocket(options, pushers);
     }
+    const pushId = write ? randomUUID() : null;
+    if (pushId) pushers.set(pushId, { user: who.user, context: who.context ?? {} });
     await backend(request, response, {
       GIT_PROJECT_ROOT: options.artifacts.repoPath(artifactId).replace(/\/[^/]+\.git$/, ''),
       GIT_HTTP_EXPORT_ALL: '1',
@@ -116,8 +127,9 @@ export function gitHandler(options: GitHandlerOptions): (request: IncomingMessag
       // Pushes over HTTP never carry the service's mark: main stays merge-only.
       KABOO_WORKSPACE_SERVICE: '',
       // The post-receive hook reports the push here and waits for its checks, so the push returns with them.
-      ...(write ? { KABOO_WORKSPACE_PUSH_SOCKET: await socket!, KABOO_WORKSPACE_ARTIFACT: artifactId, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` } : {}),
+      ...(write ? { KABOO_WORKSPACE_PUSH_SOCKET: await socket!, KABOO_WORKSPACE_ARTIFACT: artifactId, KABOO_WORKSPACE_PUSH: pushId!, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` } : {}),
     });
+    if (pushId) pushers.delete(pushId);
   };
 }
 
