@@ -17,6 +17,10 @@ type FileCopy { id: ID! name: String! url: String! @download }
 type Preview { id: ID! screenshot: String! @download }
 "A chart."
 type Chart { "The picture." url: String! @download }
+"A picture of a page."
+type Shot { "Its address." url: String! }
+"A page in a browser."
+type Page { "The page outline." outline: String! "Pictures of it." shots: [Shot!]! }
 
 "A customer."
 type Customer { id: ID! name: String! }
@@ -53,6 +57,8 @@ type Mutation {
   updateProduct("What to change." input: UpdateProductInput!): Product!
   "Draws a chart."
   chart: Chart
+  "Opens a page."
+  page: Page
   "Renames a product."
   renameProduct("The product." id: ID! "Its new name." name: String!): RenameResult!
   "Change several products at once."

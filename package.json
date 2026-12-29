@@ -1,6 +1,6 @@
 {
   "name": "@pgege/kaboo-workspace",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "A computer for every agent chat: sandboxes on any provider, one generated command-line tool against your GraphQL services, versioned artifacts with change requests, approvals and skills.",
   "license": "MIT",
   "author": "gl-pgege",

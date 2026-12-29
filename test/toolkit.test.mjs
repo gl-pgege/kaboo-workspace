@@ -32,6 +32,7 @@ const root = {
   },
   fileCopy: ({ id }) => ({ id, name: 'menu.png', url: '/files/menu.png' }),
   updateProduct: ({ input }) => ({ ...products.find(item => item.id === input.id), ...input }),
+  page: () => ({ outline: 'heading Welcome', shots: [{ url: `data:image/png;base64,${Buffer.from('shot one').toString('base64')}` }, { url: `data:image/png;base64,${Buffer.from('shot two').toString('base64')}` }] }),
   chart: () => ({ url: `data:image/png;base64,${Buffer.from('fake png').toString('base64')}` }),
   renameProduct: ({ id, name }) =>
     name === 'taken' ? { __typename: 'NameTaken', errorCode: 'NAME_TAKEN', message: 'Another product has that name' } : { __typename: 'Product', ...products.find(item => item.id === id), name },
@@ -74,7 +75,7 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
   home = mkdtempSync(join(tmpdir(), 'kw-toolkit-'));
   manifestPath = join(home, 'manifest.json');
-  writeFileSync(manifestPath, JSON.stringify(generateManifest(schema, { tool: 'eos' })));
+  writeFileSync(manifestPath, JSON.stringify(generateManifest(schema, { tool: 'eos', overlay: { operations: { page: { download: 'shots.url' } } } })));
 });
 
 after(() => server.close());
@@ -96,7 +97,7 @@ function eos(args, extra = {}) {
 }
 
 test('help, groups, one command, and search come from the manifest', async () => {
-  assert.match((await eos([])).out, /^eos: 12 commands/);
+  assert.match((await eos([])).out, /^eos: 13 commands/);
   assert.match((await eos(['products'])).out, /✎ products update/);
   const help = (await eos(['products', 'list', '--help'])).out;
   assert.match(help, /--take  \(Int, default 25\)  How many to return\./);
@@ -212,6 +213,13 @@ test('a data: URL result is saved like a download, with its type as the extensio
   assert.equal(saved.code, 0, saved.err);
   assert.match(saved.out, /\.png$/);
   assert.equal(readFileSync(saved.out.trim(), 'utf8'), 'fake png');
+});
+
+test('a nested download (shots.url) saves each picture and shows the rest of the result', async () => {
+  const shown = await eos(['page', '--fields', 'outline shots { url }']);
+  assert.equal(shown.code, 0, shown.err);
+  assert.match(shown.out, /heading Welcome/);
+  assert.equal((shown.out.match(/saved .*\.png/g) ?? []).length, 2);
 });
 
 test('api runs any document', async () => {

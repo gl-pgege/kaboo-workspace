@@ -246,8 +246,18 @@ async function allPages(config: ToolkitConfig, command: ManifestCommand, values:
 }
 
 async function saveDownloads(config: ToolkitConfig, command: ManifestCommand, result: unknown, values: Record<string, unknown>, outFlag: string | undefined, quiet: boolean, out: (text: string) => void): Promise<number> {
+  // A nested address (`screenshots.url`): the files are in a list on the result, and the rest of the result (a page's
+  // outline, say) is shown too.
+  const [listKey, nestedField] = command.download!.includes('.') ? command.download!.split('.', 2) : [null, command.download!];
+  if (listKey && result && typeof result === 'object' && !Array.isArray(result)) {
+    const { [listKey]: nested, ...rest } = result as Record<string, unknown>;
+    if (!quiet) out(render(rest, 'table'));
+    const files = Array.isArray(nested) ? nested : [];
+    if (!files.length) return EXIT.ok;
+    return saveDownloads(config, { ...command, download: nestedField }, files, values, outFlag, quiet, out);
+  }
   const items = (Array.isArray(result) ? result : [result]).filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
-  const field = command.download!;
+  const field = nestedField;
   let saved = 0;
   for (const item of items) {
     const url = item[field];

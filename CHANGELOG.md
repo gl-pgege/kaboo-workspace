@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3 (2026-12-29)
+
+- **Nested downloads:** a download address like `screenshots.url` saves every file in that list on the result and shows the rest of the result (a browser's outline with its screenshots, say).
+
 ## 0.3.2 (2026-12-29)
 
 - **Screenshots of any part of a page:** `previewScreenshot` takes `fullPage`, `selector` (one element) and `scrollY` (the screen at a scroll position), passed to the `screenshot` option as a frame.
