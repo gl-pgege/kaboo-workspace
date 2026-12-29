@@ -65,7 +65,12 @@ export async function run(manifest: Manifest, config: ToolkitConfig, argv: strin
     out(search(manifest, words.slice(1)));
     return EXIT.ok;
   }
-  if (words[0] === 'api') return api(config, words.slice(1), flags, out);
+  if (words[0] === 'api') {
+    if (manifest.rawApi === false) {
+      throw new ToolkitError(`${manifest.tool} runs commands, not raw GraphQL. Use the command for this: \`${manifest.tool} search <words>\` finds it, and \`${manifest.tool} <group> <verb> --help\` shows its flags.`, EXIT.usage);
+    }
+    return api(config, words.slice(1), flags, out);
+  }
 
   const command = find(manifest, words);
   if (!command) {

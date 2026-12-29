@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.9 (2026-12-29)
+
+- **Step labels in the person's words:** calls share a verb ("Looking up products and customers"), recipe reads use the skill's title, and common programs get plain labels ("Installing packages", "Sharing changes"); never the tool's name or file paths. A product words its own with the `labels` option (`StepLabels`: skill titles, recipe wording, program labels, the idle label). The analysis records the programs a command runs (`programs`).
+- **Raw GraphQL can be turned off:** `generateManifest(schema, { rawApi: false })` makes `<tool> api` refuse with a pointer to `search` and the command's `--help`, leaves it out of the help, and refuses such a call before it runs.
+
 ## 0.3.8 (2026-12-29)
 
 - **Commands over 100 KB run on Docker and E2B** (a big heredoc): they go through a script file, as both cap a command's length.

@@ -258,3 +258,16 @@ test('git credential helper answers with the command token', async () => {
   assert.equal((await eos(['git-credential', 'get'], { input: 'protocol=https\nhost=git.example\n\n' })).out, 'username=x-token\npassword=ct_test');
   assert.equal((await eos(['git-credential', 'store'])).out, '');
 });
+
+test('with raw GraphQL turned off, api is refused with a pointer to the commands, and help leaves it out', async () => {
+  const closed = join(home, 'manifest-closed.json');
+  writeFileSync(closed, JSON.stringify(generateManifest(schema, { tool: 'eos', rawApi: false })));
+  const refused = await eos(['api', 'query', '{ me }'], { env: { KABOO_WORKSPACE_MANIFEST: closed } });
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.err, /runs commands, not raw GraphQL/);
+  assert.match(refused.err, /eos search <words>/);
+  const help = await eos([], { env: { KABOO_WORKSPACE_MANIFEST: closed } });
+  assert.doesNotMatch(help.out, /api query\|mutation/);
+  const open = await eos(['api', 'query', '{ me }']);
+  assert.equal(open.code, 0);
+});

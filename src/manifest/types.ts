@@ -50,6 +50,11 @@ export interface Manifest {
   /** The kaboo-workspace version that generated this manifest. */
   generator: string;
   commands: ManifestCommand[];
+  /**
+   * Whether `<tool> api query|mutation` may run raw GraphQL. Off, agents use the commands only (each operation has
+   * one), and the tool says so when asked. Default on.
+   */
+  rawApi?: boolean;
 }
 
 /** One operation's entry in an overlay file: descriptions and command details the schema itself doesn't carry. */
@@ -90,4 +95,6 @@ export interface GenerateOptions {
   overlay?: Overlay;
   /** Operations to leave out (for example those agents may never call). */
   exclude?: string[];
+  /** Whether the tool's `api` command may run raw GraphQL (default true); see Manifest.rawApi. */
+  rawApi?: boolean;
 }

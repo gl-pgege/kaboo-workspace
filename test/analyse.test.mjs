@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { generateManifest, loadSchema } from '@pgege/kaboo-workspace/manifest';
-import { analyse, parseShell, PYTHON_ANALYSER } from '@pgege/kaboo-workspace/server';
+import { analyse, parseShell, PYTHON_ANALYSER, stepLabel } from '@pgege/kaboo-workspace/server';
 
 const manifest = generateManifest(loadSchema(readFileSync(new URL('./fixtures/shop.graphql', import.meta.url), 'utf8')), { tool: 'eos' });
 
@@ -69,4 +69,25 @@ test('reads only, help and search are not changes', async () => {
 test('api mutation counts as a change', async () => {
   const analysis = await analyse(`eos api mutation -f work/m.graphql`, options());
   assert.equal(analysis.invocations[0].command.effect, 'change');
+});
+
+test('step labels group calls under one verb, name programs plainly and take the product\'s words', async () => {
+  const lookups = await analyse('eos products list --fields "id name"; eos customers list -q | jq length', options());
+  assert.equal(stepLabel(lookups), 'Looking up products and customers');
+  const build = await analyse('cat /skills/build-a-storefront/SKILL.md && npm ci && npm run build && git push', options());
+  assert.deepEqual(build.programs, ['cat', 'npm ci', 'npm run build', 'git push']);
+  assert.equal(stepLabel(build), 'Reading a recipe: build a storefront · Installing packages · Building');
+  assert.equal(
+    stepLabel(build, { skillTitle: name => (name === 'build-a-storefront' ? 'Build a storefront' : undefined), skill: title => `Reading the guide: ${title}`, programs: { 'git push': 'Saving the design', 'npm run build': 'Building the storefront' } }),
+    'Reading the guide: Build a storefront · Installing packages · Building the storefront',
+  );
+  assert.equal(stepLabel(await analyse('ls work && cat notes.txt', options())), 'Looking at files · Reading files');
+  assert.equal(stepLabel(await analyse('echo hi', options()), { idle: 'Thinking it through' }), 'Thinking it through');
+});
+
+test('with raw GraphQL turned off, an api call is refused before anything runs', async () => {
+  const closed = { ...options(), manifest: generateManifest(loadSchema(readFileSync(new URL('./fixtures/shop.graphql', import.meta.url), 'utf8')), { tool: 'eos', rawApi: false }) };
+  const analysis = await analyse(`eos api mutation 'mutation { updateProduct(input: {id: "1"}) { id } }'`, closed);
+  assert.equal(analysis.invocations.length, 0);
+  assert.match(analysis.unresolved[0], /eos api isn't available; use the command for this/);
 });

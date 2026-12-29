@@ -12,7 +12,7 @@ export function overview(manifest: Manifest): string {
     `  ${manifest.tool} search <words>          find a command`,
     `  ${manifest.tool} <group>                 the commands in a group`,
     `  ${manifest.tool} <group> <verb> --help   one command's flags and examples`,
-    `  ${manifest.tool} api query|mutation      any GraphQL operation (-f file, --vars JSON)`,
+    ...(manifest.rawApi === false ? [] : [`  ${manifest.tool} api query|mutation      any GraphQL operation (-f file, --vars JSON)`]),
     '',
     'Output: tables by default; --json or --jsonl for pipes; --fields "a b" to choose; --all for every page; -q for paths only.',
     '',

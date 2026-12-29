@@ -19,6 +19,8 @@ export interface Analysis {
   unresolved: string[];
   /** Skill names whose SKILL.md the command reads. */
   skills: string[];
+  /** The other programs it runs, with their subcommand where they have one (`git push`, `npm run build`, `curl`), for labels. */
+  programs: string[];
   /** The scripts it runs, path → text, for the card and the script hash. */
   scripts: Record<string, string>;
 }
@@ -48,7 +50,7 @@ const MAX_DEPTH = 4;
  * for certain is reported as unresolved, so the card never understates what a script can do.
  */
 export async function analyse(source: string, options: AnalyseOptions): Promise<Analysis> {
-  const analysis: Analysis = { invocations: [], unresolved: [], skills: [], scripts: {} };
+  const analysis: Analysis = { invocations: [], unresolved: [], skills: [], programs: [], scripts: {} };
   await shell(source, 'command', false, 0, options, analysis);
   analysis.skills = [...new Set(analysis.skills)];
   return analysis;
@@ -85,6 +87,8 @@ async function simple(command: SimpleCommand, origin: string, loop: boolean, dep
     tool(words.map(word => word), origin, loop, options, out);
     return;
   }
+  const runs = SUBCOMMANDS.has(name) ? programWithSubcommand(name, words.slice(1).map(word => word.text)) : name;
+  if (!out.programs.includes(runs)) out.programs.push(runs);
   if (name === 'eval') {
     if (words.some(word => options.tools.some(tool => word.text.includes(tool)) || word.dynamic)) out.unresolved.push(`${origin}: eval hides what runs`);
     return;
@@ -140,6 +144,10 @@ function tool(words: Array<{ text: string; dynamic: boolean }>, origin: string, 
   const texts = pathWords.map(word => word.text);
   if (!texts.length || ['help', 'search', 'version'].includes(texts[0]) || rest.some(word => word.text === '--help')) return;
   if (texts[0] === 'api') {
+    if (options.manifest.rawApi === false) {
+      out.unresolved.push(`${origin}: ${words[0].text} api isn't available; use the command for this (${words[0].text} search <words> finds it)`);
+      return;
+    }
     const kind = texts[1];
     out.invocations.push({ command: apiCommand(kind === 'mutation' ? 'mutation' : 'query'), flags: {}, repeated: loop, source: origin });
     return;
@@ -160,6 +168,15 @@ function tool(words: Array<{ text: string; dynamic: boolean }>, origin: string, 
     else flags[name] = 'true';
   }
   out.invocations.push({ command, flags, repeated: loop, source: origin });
+}
+
+/** Programs whose first plain word says what they do (`git push`, `npm run build`, `npm ci`). */
+const SUBCOMMANDS = new Set(['git', 'npm', 'npx', 'yarn', 'pnpm', 'docker']);
+
+function programWithSubcommand(name: string, rest: string[]): string {
+  const plain = rest.filter(word => !word.startsWith('-'));
+  if (!plain.length) return name;
+  return plain[0] === 'run' && plain[1] ? `${name} run ${plain[1]}` : `${name} ${plain[0]}`;
 }
 
 /** `api mutation` can run any operation: it counts as a change. */

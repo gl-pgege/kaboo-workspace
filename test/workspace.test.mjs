@@ -255,6 +255,6 @@ test('reading a recipe is noticed and labelled', async () => {
   const sandbox = await workspace.computer(context('x'));
   await sandbox.writeFile('/home/agent/skills/change-prices/SKILL.md', '# Change prices');
   const result = await workspace.run(context('t19'), 'cat skills/change-prices/SKILL.md');
-  assert.equal(result.label, 'Reading a recipe: change-prices');
+  assert.equal(result.label, 'Reading a recipe: change prices');
   assert.deepEqual(workspace.skillsRead, ['change-prices']);
 });

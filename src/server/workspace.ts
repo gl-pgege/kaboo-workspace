@@ -5,7 +5,7 @@ import { newToken, sha256 } from '../core/hash';
 import type { ScriptRunRecord, WorkspaceStore } from '../core/store';
 import type { Manifest } from '../manifest/types';
 import { analyse, PYTHON_ANALYSER, type Analysis, type PythonFinding } from './analyse';
-import { scriptCard, stepLabel, type ScriptCard } from './card';
+import { scriptCard, stepLabel, type ScriptCard, type StepLabels } from './card';
 import type { Sandbox, SandboxProvider } from './sandbox';
 
 /** Who and where a command comes from: the chat (one computer each), the run and tool call, who it acts for. */
@@ -35,6 +35,8 @@ export interface WorkspaceOptions {
   refresh?: (sandbox: Sandbox, context: RunContext) => Promise<void>;
   /** Called with the skills a command reads, to record their use. */
   onSkillsRead?: (skills: string[], context: RunContext) => Promise<void>;
+  /** How chat steps are worded: skill titles, program labels in the product's words (see StepLabels). */
+  labels?: StepLabels;
   /** Scales a picture before it reaches the model (e.g. with sharp); without one, oversized pictures are skipped. */
   resizePicture?: (bytes: Buffer, mimeType: string) => Promise<{ bytes: Buffer; mimeType: string }>;
   /** The script card's title (default: "Run a command that changes things"). */
@@ -160,7 +162,7 @@ export class Workspace {
     marks.cold = cold;
     const analysis = await this.analyse(sandbox, command);
     marks.analyse = lap();
-    const label = stepLabel(analysis);
+    const label = stepLabel(analysis, this.options.labels);
     if (analysis.unresolved.length) {
       return { kind: 'refused', label, message: `Not run: every ${this.tools[0]} call must be written literally so it can be checked first.\n${analysis.unresolved.map(line => `- ${line}`).join('\n')}` };
     }

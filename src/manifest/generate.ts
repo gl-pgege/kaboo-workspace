@@ -65,7 +65,7 @@ export function generateManifest(schema: GraphQLSchema, options: GenerateOptions
   separateCollisions(commands);
   for (const command of commands) if (!command.examples.length) command.examples = [example(options.tool, command)];
   commands.sort((a, b) => a.path.join(' ').localeCompare(b.path.join(' ')));
-  return { tool: options.tool, generator: VERSION, commands };
+  return { tool: options.tool, generator: VERSION, commands, ...(options.rawApi === false ? { rawApi: false } : {}) };
 }
 
 function downloadField(field: GraphQLField<unknown, unknown>): string | undefined {
