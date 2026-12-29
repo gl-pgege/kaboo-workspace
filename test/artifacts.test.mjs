@@ -23,6 +23,7 @@ before(async () => {
     store: new MemoryArtifactStore(),
     root: mkdtempSync(join(tmpdir(), 'kw-repos-')),
     refusedExtensions: ['png', 'jpg', 'pdf'],
+    protectedPaths: ['locked.txt'],
     maxOpen: 3,
     hooks: {
       checks: async (tier, { dir }) => {
@@ -264,4 +265,20 @@ test('checkouts at the same time don\'t collide (each has its own index)', async
   const mine = await artifacts.create('store-4', 'parallel', { 'a.txt': 'a\n', 'b.txt': 'b\n' }, 'ann');
   const results = await Promise.all(Array.from({ length: 8 }, () => artifacts.files(mine.id, 'main')));
   for (const files of results) assert.deepEqual(Object.keys(files).sort(), ['a.txt', 'b.txt']);
+});
+
+test('protected files are kept: pushes and saved edits that change them are refused', async () => {
+  const mine = await artifacts.create('store-5', 'locked', { 'locked.txt': 'keep\n', 'free.txt': 'free\n' }, 'ann');
+  const cr = await artifacts.openChangeRequest(mine.id, 'Try the lock', 'ann');
+  await assert.rejects(artifacts.commitFiles(mine.id, cr.number, [{ path: 'locked.txt', content: 'changed\n' }], 'Change it', 'ann'), /kept as it is/);
+  const dir = mkdtempSync(join(tmpdir(), 'kw-clone-'));
+  await sh(dir, 'clone', '-q', `http://x:good@${base.slice(7)}/git/${mine.id}.git`, '.');
+  await sh(dir, 'checkout', '-q', cr.branch);
+  writeFileSync(join(dir, 'locked.txt'), 'changed\n');
+  await sh(dir, 'commit', '-qam', 'touch the lock');
+  await assert.rejects(sh(dir, 'push', '-q', 'origin', cr.branch), /kept as they are/);
+  writeFileSync(join(dir, 'locked.txt'), 'keep\n');
+  writeFileSync(join(dir, 'free.txt'), 'changed\n');
+  await sh(dir, 'commit', '-qam', 'leave the lock alone');
+  await sh(dir, 'push', '-q', 'origin', cr.branch);
 });

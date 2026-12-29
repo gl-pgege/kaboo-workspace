@@ -49,7 +49,8 @@ export function gitBytes(args: string[], cwd: string): Promise<Buffer> {
  * - `main` moves only through the service's own merge (marked with KABOO_WORKSPACE_SERVICE, which pushes over HTTP
  *   never carry); it's never deleted or rewritten;
  * - a `cr/*` branch must be an open change request (listed in `kaboo-workspace-open` in the repository);
- * - files with refused extensions (listed in `kaboo-workspace-refused`) can't be added or changed on a branch.
+ * - files with refused extensions (listed in `kaboo-workspace-refused`) can't be added or changed on a branch;
+ * - protected files (listed in `kaboo-workspace-protected`) can't be changed on a branch.
  */
 export const PRE_RECEIVE = `#!/bin/sh
 zero=0000000000000000000000000000000000000000
@@ -74,13 +75,20 @@ while read old new ref; do
       if ! grep -qx "$branch" kaboo-workspace-open 2>/dev/null; then
         echo "refused: $branch isn't an open change request" >&2; status=1; continue
       fi
+      base=$(git merge-base refs/heads/main "$new" 2>/dev/null)
+      if [ -n "$base" ]; then changed=$(git diff --name-only "$base" "$new"); added=$(git diff --name-only --diff-filter=AMR "$base" "$new"); else changed=$(git ls-tree -r --name-only "$new"); added="$changed"; fi
       if [ -s kaboo-workspace-refused ]; then
-        base=$(git merge-base refs/heads/main "$new" 2>/dev/null)
-        if [ -n "$base" ]; then files=$(git diff --name-only --diff-filter=AMR "$base" "$new"); else files=$(git ls-tree -r --name-only "$new"); fi
-        bad=$(printf '%s\\n' "$files" | grep -iE "\\\\.($(paste -sd'|' kaboo-workspace-refused))$")
+        bad=$(printf '%s\\n' "$added" | grep -iE "\\\\.($(paste -sd'|' kaboo-workspace-refused))$")
         if [ -n "$bad" ]; then
           echo "refused: these files can't be in this repository (keep them as files in the product, referenced by id):" >&2
           printf '  %s\\n' $bad >&2; status=1; continue
+        fi
+      fi
+      if [ -s kaboo-workspace-protected ] && [ -n "$base" ]; then
+        kept=$(printf '%s\\n' "$changed" | grep -Fx -f kaboo-workspace-protected)
+        if [ -n "$kept" ]; then
+          echo "refused: these files are kept as they are; change something else:" >&2
+          printf '  %s\\n' $kept >&2; status=1; continue
         fi
       fi
       ;;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4 (2026-12-29)
+
+- **Protected paths** (`protectedPaths`): files kept as they are; pushes to change requests and saved edits that change them are refused. Existing repositories pick up the list on their next push.
+
 ## 0.3.3 (2026-12-29)
 
 - **Nested downloads:** a download address like `screenshots.url` saves every file in that list on the result and shows the rest of the result (a browser's outline with its screenshots, say).

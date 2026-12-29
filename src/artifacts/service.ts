@@ -29,6 +29,8 @@ export interface ArtifactsOptions {
   refusedExtensions?: string[];
   /** Open change requests allowed per artifact. */
   maxOpen?: number;
+  /** Paths kept as they are: pushes and saved edits that change them are refused (the product's own plumbing). */
+  protectedPaths?: string[];
 }
 
 export class ArtifactError extends Error {
@@ -76,6 +78,7 @@ export class Artifacts {
     await git(['config', 'http.receivepack', 'true'], { cwd: repo });
     await this.installHooks(repo);
     await writeFile(join(repo, 'kaboo-workspace-refused'), (this.options.refusedExtensions ?? []).join('\n'));
+    await writeFile(join(repo, 'kaboo-workspace-protected'), (this.options.protectedPaths ?? []).join('\n'));
     await writeFile(join(repo, 'kaboo-workspace-open'), '');
     const dir = await this.scratch();
     try {
@@ -102,6 +105,9 @@ export class Artifacts {
   }
 
   private async installHooks(repo: string): Promise<void> {
+    // The repository's rules files follow the service's settings (they can change between releases).
+    const protectedList = (this.options.protectedPaths ?? []).join('\n');
+    if ((await readFile(join(repo, 'kaboo-workspace-protected'), 'utf8').catch(() => null)) !== protectedList) await writeFile(join(repo, 'kaboo-workspace-protected'), protectedList);
     for (const [name, content] of [['pre-receive', PRE_RECEIVE], ['post-receive', POST_RECEIVE]] as const) {
       const path = join(repo, 'hooks', name);
       const current = await readFile(path, 'utf8').catch(() => null);
@@ -222,6 +228,7 @@ export class Artifacts {
           const path = change.path.replace(/^\/+/, '');
           if (!path || path.split('/').includes('..') || path.startsWith('.git/') || path === '.git') throw new ArtifactError(`${change.path} isn't a file path in the repository`, 'state');
           if (refused.some(extension => path.toLowerCase().endsWith(`.${extension.toLowerCase()}`))) throw new ArtifactError(`${path} can't be in this repository`, 'state');
+          if ((this.options.protectedPaths ?? []).includes(path)) throw new ArtifactError(`${path} is kept as it is`, 'state');
           const target = join(dir, path);
           if (change.content === null) await rm(target, { force: true });
           else {
