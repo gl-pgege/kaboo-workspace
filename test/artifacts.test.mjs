@@ -259,3 +259,9 @@ test('the GraphQL module: files, diffs, saving edits into a new change request, 
   const checked = await ask(`mutation { checkArtifactVersion(artifactId: "${mine.id}", version: 1) { name status overridable } }`);
   assert.deepEqual(checked.data.checkArtifactVersion.map(item => item.name), ['page checks', 'security scan']);
 });
+
+test('checkouts at the same time don\'t collide (each has its own index)', async () => {
+  const mine = await artifacts.create('store-4', 'parallel', { 'a.txt': 'a\n', 'b.txt': 'b\n' }, 'ann');
+  const results = await Promise.all(Array.from({ length: 8 }, () => artifacts.files(mine.id, 'main')));
+  for (const files of results) assert.deepEqual(Object.keys(files).sort(), ['a.txt', 'b.txt']);
+});

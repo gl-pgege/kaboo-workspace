@@ -456,7 +456,14 @@ export class Artifacts {
 
   private async checkout(artifactId: string, revision: string): Promise<string> {
     const dir = await this.scratch();
-    await git(['--git-dir', this.repoPath(artifactId), `--work-tree=${dir}`, 'checkout', '-f', revision, '--', '.']);
+    // Its own index, outside the files: checkouts run at the same time (a preview, a publish) must not share the
+    // repository's index and its lock.
+    const index = `${dir}.index`;
+    try {
+      await git(['--git-dir', this.repoPath(artifactId), `--work-tree=${dir}`, 'checkout', '-f', revision, '--', '.'], { env: { GIT_INDEX_FILE: index } });
+    } finally {
+      await rm(index, { force: true });
+    }
     return dir;
   }
 

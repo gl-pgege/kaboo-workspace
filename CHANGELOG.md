@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 (2026-12-29)
+
+- **Checkouts at the same time no longer collide:** each uses its own index instead of the repository's (a preview building while a version is published failed on `index.lock`).
+
 ## 0.3.0 (2026-12-28)
 
 - **`git push` returns when the push has been checked.** Every repository gets a post-receive hook that hands the pushed change request branches to the git server and prints its report (`describePush`, by default each check) as `remote:` lines; the push checks and preview run inside it. No more polling or waiting for results after a push. Repositories made by older versions get the hook on their next push (`ensureHooks`). `onPushed` still fires.
