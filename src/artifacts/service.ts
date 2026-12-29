@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { git, gitBytes, PRE_RECEIVE } from './git';
+import { git, gitBytes, POST_RECEIVE, PRE_RECEIVE } from './git';
 import type { ArtifactRecord, ArtifactStore, ChangeRequestRecord, CheckItem, CheckRecord, LiveRecord, VersionRecord } from './store';
 
 /** The tiers checks run at: every push to a change request, the merge queue, and going live. */
@@ -11,7 +11,7 @@ export type CheckTier = 'push' | 'merge' | 'live';
 /** What the product plugs in. */
 export interface ArtifactHooks {
   /** Run this tier's checks on a commit, checked out at `dir`. Results are kept per commit, so nothing runs twice. */
-  checks?(tier: CheckTier, context: { artifact: ArtifactRecord; commit: string; dir: string }): Promise<CheckItem[]>;
+  checks?(tier: CheckTier, context: { artifact: ArtifactRecord; commit: string; dir: string; tree: string }): Promise<CheckItem[]>;
   /** Build a shareable preview of a change request's latest push. */
   buildPreview?(context: { artifact: ArtifactRecord; changeRequest: ChangeRequestRecord; commit: string; dir: string }): Promise<void>;
   /** Put a version live (build and publish it). */
@@ -74,8 +74,7 @@ export class Artifacts {
     await git(['init', '--bare', '--initial-branch=main', repo]);
     await git(['config', 'receive.denyNonFastForwards', 'false'], { cwd: repo });
     await git(['config', 'http.receivepack', 'true'], { cwd: repo });
-    await writeFile(join(repo, 'hooks', 'pre-receive'), PRE_RECEIVE);
-    await chmod(join(repo, 'hooks', 'pre-receive'), 0o755);
+    await this.installHooks(repo);
     await writeFile(join(repo, 'kaboo-workspace-refused'), (this.options.refusedExtensions ?? []).join('\n'));
     await writeFile(join(repo, 'kaboo-workspace-open'), '');
     const dir = await this.scratch();
@@ -95,6 +94,22 @@ export class Artifacts {
       await rm(dir, { recursive: true, force: true });
     }
     return artifact;
+  }
+
+  /** Writes the repository's hooks when they're missing or out of date (repositories made by older versions). */
+  async ensureHooks(artifactId: string): Promise<void> {
+    await this.installHooks(this.repoPath(artifactId));
+  }
+
+  private async installHooks(repo: string): Promise<void> {
+    for (const [name, content] of [['pre-receive', PRE_RECEIVE], ['post-receive', POST_RECEIVE]] as const) {
+      const path = join(repo, 'hooks', name);
+      const current = await readFile(path, 'utf8').catch(() => null);
+      if (current === content) continue;
+      await mkdir(join(repo, 'hooks'), { recursive: true });
+      await writeFile(path, content);
+      await chmod(path, 0o755);
+    }
   }
 
   /** A copy of an artifact's latest version as a new artifact (its own history starts at v1). */
@@ -410,7 +425,10 @@ export class Artifacts {
     if (!this.options.hooks?.checks) return [];
     let items: CheckItem[];
     try {
-      items = await this.options.hooks.checks(tier, { artifact, commit, dir });
+      // The tree hash names the files' exact content: a product can reuse a result for identical files (a merge whose
+      // result is the change request's last push).
+      const tree = (await git(['rev-parse', `${commit}^{tree}`], { cwd: this.repoPath(artifact.id) }).catch(() => git(['rev-parse', `${commit}^{tree}`], { cwd: dir }))).trim();
+      items = await this.options.hooks.checks(tier, { artifact, commit, dir, tree });
     } catch (error) {
       // A checker that couldn't run isn't a failure: say so, and let the next attempt run it again.
       items = [{ name: `${tier} checks`, status: 'couldnt', message: (error as Error).message, blocks: false }];

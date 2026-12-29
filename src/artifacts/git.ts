@@ -91,3 +91,31 @@ while read old new ref; do
 done
 exit $status
 `;
+
+/**
+ * The post-receive hook every repository gets: after a push lands, it hands the updated branches to the git server
+ * (over the local socket named in KABOO_WORKSPACE_PUSH_SOCKET) and prints what the server reports back (the push's
+ * checks, its preview) before exiting, so `git push` returns when the push has been checked, with the results as
+ * `remote:` lines. Pushes not made through the git server (no socket) are left alone.
+ */
+export const POST_RECEIVE = `#!/usr/bin/env node
+const socketPath = process.env.KABOO_WORKSPACE_PUSH_SOCKET;
+if (!socketPath) process.exit(0);
+let input = '';
+process.stdin.on('data', chunk => (input += chunk));
+process.stdin.on('end', () => {
+  const updates = input.split('\\n').filter(Boolean).map(line => {
+    const [old, next, ref] = line.split(' ');
+    return { old, new: next, ref };
+  });
+  const socket = require('node:net').createConnection(socketPath, () => {
+    socket.end(JSON.stringify({ artifactId: process.env.KABOO_WORKSPACE_ARTIFACT, updates }) + '\\n');
+  });
+  socket.on('data', chunk => process.stdout.write(chunk));
+  socket.on('error', error => {
+    process.stdout.write('The push landed, but its checks could not be started: ' + error.message + '\\n');
+    process.exit(0);
+  });
+  socket.on('close', () => process.exit(0));
+});
+`;

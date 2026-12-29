@@ -92,9 +92,10 @@ test('a change request: push work, checks recorded, merged as one squashed versi
   await sh(dir, 'add', '.');
   await sh(dir, 'commit', '-qm', 'wip 2');
   const pushedBefore = pushes.length;
-  await sh(dir, 'push', '-q', 'origin', cr.branch);
-  // Push processing (checks, preview) runs after git answers: wait for it rather than for a fixed time.
-  for (let waited = 0; pushes.length === pushedBefore && waited < 20_000; waited += 50) await new Promise(resolve => setTimeout(resolve, 50));
+  // The push returns once it's been checked, with the results as remote: lines.
+  const pushed = await run('git', ['push', 'origin', cr.branch], { cwd: dir, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  assert.equal(pushes.length, pushedBefore + 1, pushed.stderr);
+  assert.match(pushed.stderr, /remote: cr\/1-bolder-hero at [0-9a-f]{7} checked: *\nremote: passed  types/);
   assert.equal(pushes.at(-1).changeRequest.number, 1);
   assert.deepEqual(pushes.at(-1).checks.map(item => item.name), ['types']);
   const outcome = await artifacts.merge(artifact.id, 1, 'ann');

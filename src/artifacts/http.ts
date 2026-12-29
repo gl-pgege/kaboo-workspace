@@ -1,6 +1,9 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { git } from './git';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import type { Artifacts } from './service';
 
 export interface GitHandlerOptions {
@@ -13,7 +16,57 @@ export interface GitHandlerOptions {
   /** The URL prefix the handler is mounted at (default `/git`): repositories are `<prefix>/<artifactId>.git`. */
   prefix?: string;
   /** Called after a push lands on a change request, with what the service did (checks, preview). */
-  onPushed?(result: Awaited<ReturnType<Artifacts['pushed']>>): void;
+  onPushed?(result: PushResult): void;
+  /**
+   * The lines `git push` prints (as `remote:` lines) when a push to a change request has been checked; by default its
+   * checks. A product adds its own, such as the preview's address.
+   */
+  describePush?(result: PushResult): string[] | Promise<string[]>;
+}
+
+type PushResult = NonNullable<Awaited<ReturnType<Artifacts['pushed']>>>;
+
+const ZERO = /^0+$/;
+
+/** The default push report: each check and how it went. */
+export function describeChecks(result: PushResult): string[] {
+  const lines = result.checks.map(item => `${item.status === 'passed' ? 'passed' : item.status === 'failed' ? 'FAILED' : "couldn't run"}  ${item.name}${item.status !== 'passed' && item.message ? `: ${item.message.split('\n').slice(0, 20).join('\n    ')}` : ''}`);
+  return [`${result.changeRequest.branch} at ${result.commit.slice(0, 7)} checked:`, ...(lines.length ? lines : ['(no checks)'])];
+}
+
+/**
+ * The git server's side of the post-receive hook: a local socket the hook connects to with the pushed branches. Each
+ * change request branch is checked (and previewed) before the socket closes, so the push returns when that's done.
+ */
+function pushSocket(options: GitHandlerOptions): Promise<string> {
+  const path = join(tmpdir(), `kaboo-workspace-push-${process.pid}-${randomUUID().slice(0, 8)}.sock`);
+  // Half-open: the hook ends its side once it has sent the branches, and still reads the report written after.
+  const server = createServer({ allowHalfOpen: true }, connection => {
+    let input = '';
+    connection.on('data', chunk => (input += chunk));
+    connection.on('end', async () => {
+      try {
+        const { artifactId, updates } = JSON.parse(input) as { artifactId: string; updates: Array<{ old: string; new: string; ref: string }> };
+        for (const update of updates) {
+          if (!update.ref.startsWith('refs/heads/cr/') || ZERO.test(update.new)) continue;
+          const result = await options.artifacts.pushed(artifactId, update.ref.slice('refs/heads/'.length));
+          if (!result) continue;
+          options.onPushed?.(result);
+          const lines = await (options.describePush ?? describeChecks)(result);
+          connection.write(`${lines.join('\n')}\n`);
+        }
+      } catch (error) {
+        connection.write(`The push landed, but its checks failed to run: ${(error as Error).message}\n`);
+      }
+      connection.end();
+    });
+    connection.on('error', () => undefined);
+  });
+  server.unref();
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(path, () => resolve(path));
+  });
 }
 
 /**
@@ -23,6 +76,7 @@ export interface GitHandlerOptions {
  */
 export function gitHandler(options: GitHandlerOptions): (request: IncomingMessage, response: ServerResponse, next?: () => void) => Promise<void> {
   const prefix = (options.prefix ?? '/git').replace(/\/$/, '');
+  let socket: Promise<string> | undefined;
   return async (request, response, next) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
     if (!url.pathname.startsWith(`${prefix}/`)) {
@@ -43,8 +97,11 @@ export function gitHandler(options: GitHandlerOptions): (request: IncomingMessag
     const who = await options.authorize({ token, artifactId, write });
     if (!who) return respond(response, 403, write ? 'You may not push to this repository' : 'You may not read this repository');
 
-    const before = write ? await branchHeads(options.artifacts.repoPath(artifactId)) : null;
-    const status = await backend(request, response, {
+    if (write) {
+      await options.artifacts.ensureHooks(artifactId);
+      socket ??= pushSocket(options);
+    }
+    await backend(request, response, {
       GIT_PROJECT_ROOT: options.artifacts.repoPath(artifactId).replace(/\/[^/]+\.git$/, ''),
       GIT_HTTP_EXPORT_ALL: '1',
       PATH_INFO: `/${artifactId}.git${rest}`,
@@ -58,15 +115,9 @@ export function gitHandler(options: GitHandlerOptions): (request: IncomingMessag
       REMOTE_ADDR: request.socket.remoteAddress ?? '',
       // Pushes over HTTP never carry the service's mark: main stays merge-only.
       KABOO_WORKSPACE_SERVICE: '',
+      // The post-receive hook reports the push here and waits for its checks, so the push returns with them.
+      ...(write ? { KABOO_WORKSPACE_PUSH_SOCKET: await socket!, KABOO_WORKSPACE_ARTIFACT: artifactId, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` } : {}),
     });
-    if (write && before && status === 0 && rest === '/git-receive-pack') {
-      const after = await branchHeads(options.artifacts.repoPath(artifactId));
-      for (const [branch, commit] of after) {
-        if (branch.startsWith('cr/') && before.get(branch) !== commit) {
-          void options.artifacts.pushed(artifactId, branch).then(result => options.onPushed?.(result), () => undefined);
-        }
-      }
-    }
   };
 }
 
@@ -81,11 +132,6 @@ function basicPassword(header: string | undefined): string | null {
   const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
   const colon = decoded.indexOf(':');
   return colon === -1 ? null : decoded.slice(colon + 1) || null;
-}
-
-async function branchHeads(repo: string): Promise<Map<string, string>> {
-  const out = await git(['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads/'], { cwd: repo }).catch(() => '');
-  return new Map(out.split('\n').filter(Boolean).map(line => line.split(' ') as [string, string]));
 }
 
 /** Runs `git http-backend` as a CGI program: the request body in, CGI headers and body out. */
