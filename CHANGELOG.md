@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6 (2026-12-29)
+
+- **Step labels for the chat:** `toToolResult` adds `structuredContent.kaboo_step` (the step's label, exit code, pictures and skills read), which kaboo-workflows 0.37+ shows as the step's label; the model only reads `content`.
+
 ## 0.3.5 (2026-12-29)
 
 - **Auto-publish** (off by default): `artifactSettings` / `updateArtifactSettings(autoPublish)`; with it on, a merge that makes a new version of the live artifact publishes it when every live check passes, and never past a failure. `MergeResult.published` and `publishChecks` say what happened. Stores gain `getSettings`/`setSettings` (`kw_artifact_settings`).

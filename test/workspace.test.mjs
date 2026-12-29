@@ -247,6 +247,7 @@ test('view attaches pictures to the result; output is trimmed with the full text
   assert.match(result.notes.join('\n'), /~\/work\/\.last-output/);
   const tool = workspace.toToolResult(result);
   assert.equal(tool.content[1].type, 'image');
+  assert.deepEqual(tool.structuredContent.kaboo_step, { label: result.label, exitCode: 0, timedOut: false, pictures: 1, skills: [] });
   assert.match(readFileSync(provider.sandboxes.get('local-1').map('/home/agent/work/.last-output'), 'utf8'), /^view: attached[\s\S]*\n400\n?$/);
 });
 

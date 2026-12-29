@@ -212,11 +212,17 @@ export class Workspace {
   /** Turns a result into an MCP tool result: text, pictures, and the `kaboo_approval` reply when it's one. */
   toToolResult(result: RunResult): { content: Array<Record<string, unknown>>; structuredContent?: Record<string, unknown>; isError?: boolean } {
     if (result.kind === 'approval') return { content: [{ type: 'text', text: JSON.stringify(result.reply) }], structuredContent: result.reply };
-    if (result.kind === 'refused') return { content: [{ type: 'text', text: result.message }], isError: true };
-    if (result.kind === 'declined') return { content: [{ type: 'text', text: result.message }] };
+    // What the step did, for the chat (kaboo-workflows shows `kaboo_step.label` as the step's label); the model
+    // only reads `content`.
+    const step = (extra: Record<string, unknown> = {}) => ({ kaboo_step: { label: result.label, ...extra } });
+    if (result.kind === 'refused') return { content: [{ type: 'text', text: result.message }], structuredContent: step({ refused: true }), isError: true };
+    if (result.kind === 'declined') return { content: [{ type: 'text', text: result.message }], structuredContent: step({ declined: true }) };
     const status = result.timedOut ? `(stopped: ran out of time; exit ${result.exitCode})` : result.exitCode ? `(exit ${result.exitCode})` : '';
     const text = [result.output, status, ...result.notes].filter(Boolean).join('\n') || '(no output)';
-    return { content: [{ type: 'text', text }, ...result.pictures.map(picture => ({ type: 'image', mimeType: picture.mimeType, data: picture.data }))] };
+    return {
+      content: [{ type: 'text', text }, ...result.pictures.map(picture => ({ type: 'image', mimeType: picture.mimeType, data: picture.data }))],
+      structuredContent: step({ exitCode: result.exitCode, timedOut: result.timedOut, pictures: result.pictures.length, skills: result.skills }),
+    };
   }
 
   private newRecord(id: string, context: RunContext, command: string, scriptHash: string, changesStore: boolean, status: ScriptRunRecord['status'], approvalId?: string): ScriptRunRecord {
