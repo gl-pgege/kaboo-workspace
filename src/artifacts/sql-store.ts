@@ -1,5 +1,5 @@
 import type { Query } from '../core/sql-store';
-import type { ArtifactRecord, ArtifactStore, ChangeRequestRecord, ChangeRequestStatus, CheckRecord, LiveRecord, VersionRecord } from './store';
+import type { ArtifactRecord, ArtifactSettings, ArtifactStore, ChangeRequestRecord, ChangeRequestStatus, CheckRecord, LiveRecord, VersionRecord } from './store';
 
 /**
  * The artifact store over a Postgres-speaking database (the same query function as the workspace's SqlStore). Run
@@ -46,6 +46,10 @@ create table if not exists kw_live (
   set_by text not null,
   overrides jsonb not null default '[]',
   set_at timestamptz not null
+);
+create table if not exists kw_artifact_settings (
+  owner text primary key,
+  auto_publish boolean not null default false
 );
 create table if not exists kw_check (
   artifact_id text not null references kw_artifact (id),
@@ -197,6 +201,15 @@ export class SqlArtifactStore implements ArtifactStore {
       overrides: (row.overrides as string[]) ?? [],
       setAt: date(row.set_at),
     };
+  }
+
+  async getSettings(owner: string): Promise<ArtifactSettings> {
+    const [row] = await this.query('select auto_publish from kw_artifact_settings where owner = $1', [owner]);
+    return { autoPublish: Boolean(row?.auto_publish) };
+  }
+
+  async setSettings(owner: string, settings: ArtifactSettings): Promise<void> {
+    await this.query('insert into kw_artifact_settings (owner, auto_publish) values ($1, $2) on conflict (owner) do update set auto_publish = excluded.auto_publish', [owner, settings.autoPublish]);
   }
 
   async putCheck(record: CheckRecord): Promise<void> {

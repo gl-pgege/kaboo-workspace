@@ -189,7 +189,7 @@ test('the GraphQL module: generated commands for change requests, merging and go
   const sdl = `type Query { _: Boolean } type Mutation { _: Boolean }\n${ARTIFACTS_SDL}`;
   const paths = generateManifest(loadSchema(sdl), { tool: 'eos', exclude: ['_'] }).commands.map(command => command.path.join(' '));
   assert.deepEqual(paths.filter(path => /change-requests|live|artifact/.test(path)).sort(), [
-    'artifact-files save', 'artifact-versions check', 'artifacts create', 'artifacts duplicate', 'artifacts get', 'artifacts list', 'artifacts rename', 'change-requests close', 'change-requests merge', 'change-requests open', 'change-requests reopen', 'live-version', 'live-versions set',
+    'artifact-files save', 'artifact-settings', 'artifact-settings update', 'artifact-versions check', 'artifacts create', 'artifacts duplicate', 'artifacts get', 'artifacts list', 'artifacts rename', 'change-requests close', 'change-requests merge', 'change-requests open', 'change-requests reopen', 'live-version', 'live-versions set',
   ]);
   assert.deepEqual(checkDocs(loadSchema(sdl), { exclude: ['_'] }).problems, []);
   const resolvers = artifactsResolvers({ artifacts, store: artifacts.options.store, ownerOf: () => 'store-1', userOf: () => 'ann', can: action => action !== 'override', gitUrl: id => `https://git.example/${id}.git` });
@@ -281,4 +281,30 @@ test('protected files are kept: pushes and saved edits that change them are refu
   writeFileSync(join(dir, 'free.txt'), 'changed\n');
   await sh(dir, 'commit', '-qam', 'leave the lock alone');
   await sh(dir, 'push', '-q', 'origin', cr.branch);
+});
+
+test('auto-publish: off by default; on, a merged version of the live artifact goes live only when its live checks pass', async () => {
+  const mine = await artifacts.create('store-6', 'auto', { 'app.txt': 'one\n' }, 'ann');
+  await artifacts.setLive(mine.id, 1, 'ann');
+  const change = async (text, title) => {
+    const cr = await artifacts.openChangeRequest(mine.id, title, 'ann');
+    await artifacts.commitFiles(mine.id, cr.number, [{ path: 'app.txt', content: text }], title, 'ann');
+    return artifacts.merge(mine.id, cr.number, 'ann');
+  };
+  const manual = await change('two\n', 'Off by default');
+  assert.equal(manual.published, null);
+  assert.equal((await artifacts.getLive('store-6')).version, 1);
+  await artifacts.setSettings('store-6', { autoPublish: true });
+  const auto = await change('three\n', 'Auto');
+  assert.equal(auto.published.live, true);
+  assert.equal((await artifacts.getLive('store-6')).version, 3);
+  failChecks.page = true;
+  try {
+    const blocked = await change('four\n', 'Blocked');
+    assert.equal(blocked.published.live, false);
+    assert.ok(blocked.published.items.some(item => item.name === 'page checks' && item.status === 'failed'));
+    assert.equal((await artifacts.getLive('store-6')).version, 3, 'never published past a failed check');
+  } finally {
+    failChecks.page = false;
+  }
 });

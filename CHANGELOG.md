@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5 (2026-12-29)
+
+- **Auto-publish** (off by default): `artifactSettings` / `updateArtifactSettings(autoPublish)`; with it on, a merge that makes a new version of the live artifact publishes it when every live check passes, and never past a failure. `MergeResult.published` and `publishChecks` say what happened. Stores gain `getSettings`/`setSettings` (`kw_artifact_settings`).
+
 ## 0.3.4 (2026-12-29)
 
 - **Protected paths** (`protectedPaths`): files kept as they are; pushes to change requests and saved edits that change them are refused. Existing repositories pick up the list on their next push.

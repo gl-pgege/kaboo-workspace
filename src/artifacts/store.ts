@@ -51,6 +51,10 @@ export interface LiveRecord {
   setAt: Date;
 }
 
+export interface ArtifactSettings {
+  autoPublish: boolean;
+}
+
 export type CheckStatus = 'passed' | 'failed' | 'couldnt';
 
 export interface CheckItem {
@@ -90,6 +94,10 @@ export interface ArtifactStore {
   setLive(record: LiveRecord): Promise<void>;
   getLive(owner: string): Promise<LiveRecord | null>;
 
+  /** The owner's settings: whether merged versions of the live artifact go live by themselves when their checks pass. */
+  getSettings(owner: string): Promise<ArtifactSettings>;
+  setSettings(owner: string, settings: ArtifactSettings): Promise<void>;
+
   putCheck(record: CheckRecord): Promise<void>;
   getCheck(artifactId: string, commit: string, tier: string): Promise<CheckRecord | null>;
 }
@@ -100,6 +108,7 @@ export class MemoryArtifactStore implements ArtifactStore {
   private readonly versionList: VersionRecord[] = [];
   private readonly live = new Map<string, LiveRecord>();
   private readonly checks = new Map<string, CheckRecord>();
+  private readonly settings = new Map<string, ArtifactSettings>();
 
   async createArtifact(record: ArtifactRecord) {
     this.artifactsById.set(record.id, { ...record });
@@ -144,6 +153,12 @@ export class MemoryArtifactStore implements ArtifactStore {
   }
   async getLive(owner: string) {
     return this.live.get(owner) ?? null;
+  }
+  async getSettings(owner: string) {
+    return this.settings.get(owner) ?? { autoPublish: false };
+  }
+  async setSettings(owner: string, settings: ArtifactSettings) {
+    this.settings.set(owner, { ...settings });
   }
   async putCheck(record: CheckRecord) {
     this.checks.set(`${record.artifactId}:${record.commit}:${record.tier}`, { ...record });

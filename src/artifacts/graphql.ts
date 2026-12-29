@@ -101,6 +101,10 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
   type MergeResult {
     merged: Boolean!
     version: ArtifactVersion
+    "With auto-publish on, whether the new version went live; false when its live checks failed (they're in publishChecks)."
+    published: Boolean!
+    "The live checks auto-publish ran on the new version; empty when it didn't run."
+    publishChecks: [CheckResult!]!
     "conflict, checks or empty when it didn't merge."
     reason: String
     "Files that conflict with main."
@@ -130,7 +134,15 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
     url: String!
   }
 
+  "The owner's design settings."
+  type ArtifactSettings {
+    "Merged versions of the live artifact go live by themselves when every live check passes. Off unless turned on."
+    autoPublish: Boolean!
+  }
+
   extend type Query {
+    "The owner's design settings."
+    artifactSettings: ArtifactSettings!
     "A picture of one page of a revision's preview, on a phone or a desktop (the preview is built first if needed)."
     previewScreenshot(
       "The artifact's id."
@@ -171,6 +183,8 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
     createArtifact("The new artifact's name." name: String!): Artifact!
     "Copy an artifact's latest version into a new artifact."
     duplicateArtifact("The artifact to copy." artifactId: ID!, "The new artifact's name." name: String!): Artifact!
+    "Change the owner's design settings."
+    updateArtifactSettings("Publish merged versions of the live artifact by themselves when their live checks pass." autoPublish: Boolean!): ArtifactSettings!
     "Rename an artifact."
     renameArtifact("The artifact's id." artifactId: ID!, "Its new name." name: String!): Artifact!
     "Save files to a change request (a person's edits): one commit, checked like a push. Without a change request number, opens a new one titled with the message."
@@ -280,6 +294,10 @@ export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Co
         const url = await options.screenshot(found, await artifacts.resolve(found.id, revision), path, device, frame);
         return url ? { revision, path, device, url } : null;
       },
+      artifactSettings: async (_: unknown, __: unknown, context: Context) => {
+        await allow('read', context);
+        return artifacts.getSettings(options.ownerOf(context));
+      },
       liveVersion: async (_: unknown, __: unknown, context: Context) => {
         await allow('read', context);
         const live = await artifacts.getLive(options.ownerOf(context));
@@ -298,8 +316,8 @@ export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Co
         await allow('merge', context);
         await mine(args.artifactId, context);
         const outcome = await artifacts.merge(args.artifactId, args.number, options.userOf(context));
-        if (outcome.merged) return { merged: true, version: version(outcome.version), reason: null, conflicts: [], checks: [] };
-        return { merged: false, version: null, reason: outcome.reason, conflicts: outcome.reason === 'conflict' ? outcome.files : [], checks: outcome.reason === 'checks' ? outcome.items.map(check) : [] };
+        if (outcome.merged) return { merged: true, version: version(outcome.version), reason: null, conflicts: [], checks: [], published: Boolean(outcome.published?.live), publishChecks: (outcome.published?.items ?? []).map(check) };
+        return { merged: false, published: false, publishChecks: [], version: null, reason: outcome.reason, conflicts: outcome.reason === 'conflict' ? outcome.files : [], checks: outcome.reason === 'checks' ? outcome.items.map(check) : [] };
       },
       closeChangeRequest: async (_: unknown, args: { artifactId: string; number: number }, context: Context) => {
         await allow('change', context);
@@ -324,6 +342,11 @@ export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Co
         const name = args.name.trim().slice(0, 100);
         if (!name) throw new ArtifactError('A name is required', 'empty');
         return artifact(await artifacts.create(options.ownerOf(context), name, await options.starterFiles(context), options.userOf(context)));
+      },
+      updateArtifactSettings: async (_: unknown, args: { autoPublish: boolean }, context: Context) => {
+        await allow('publish', context);
+        await artifacts.setSettings(options.ownerOf(context), { autoPublish: args.autoPublish });
+        return artifacts.getSettings(options.ownerOf(context));
       },
       renameArtifact: async (_: unknown, args: { artifactId: string; name: string }, context: Context) => {
         await allow('change', context);

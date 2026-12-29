@@ -43,7 +43,7 @@ export class ArtifactError extends Error {
   }
 }
 
-export type MergeOutcome = { merged: true; version: VersionRecord } | { merged: false; reason: 'conflict'; files: string[] } | { merged: false; reason: 'checks'; items: CheckItem[] } | { merged: false; reason: 'empty' };
+export type MergeOutcome = { merged: true; version: VersionRecord; published: { live: boolean; items: CheckItem[] } | null } | { merged: false; reason: 'conflict'; files: string[] } | { merged: false; reason: 'checks'; items: CheckItem[] } | { merged: false; reason: 'empty' };
 
 const SERVICE_ENV = { KABOO_WORKSPACE_SERVICE: '1' };
 
@@ -334,6 +334,30 @@ export class Artifacts {
    * failure leaves main where it was and says why.
    */
   async merge(artifactId: string, number: number, mergedBy: string): Promise<MergeOutcome> {
+    const outcome = await this.mergeQueued(artifactId, number, mergedBy);
+    if (!outcome.merged) return outcome;
+    // Auto-publish (off unless the owner turns it on): a new version of what's live goes live when every live check
+    // passes; a failure leaves it ready to publish by hand, never published past a failed check.
+    const artifact = await this.artifact(artifactId);
+    const live = await this.options.store.getLive(artifact.owner);
+    if (!(await this.options.store.getSettings(artifact.owner)).autoPublish || live?.artifactId !== artifactId) return outcome;
+    try {
+      const { items } = await this.setLive(artifactId, outcome.version.number, `${mergedBy} (auto-publish)`);
+      return { ...outcome, published: { live: true, items } };
+    } catch (error) {
+      return { ...outcome, published: { live: false, items: error instanceof ArtifactError && Array.isArray(error.details) ? (error.details as CheckItem[]) : [] } };
+    }
+  }
+
+  getSettings(owner: string) {
+    return this.options.store.getSettings(owner);
+  }
+
+  setSettings(owner: string, settings: { autoPublish: boolean }) {
+    return this.options.store.setSettings(owner, settings);
+  }
+
+  private async mergeQueued(artifactId: string, number: number, mergedBy: string): Promise<MergeOutcome> {
     return this.serial(artifactId, async () => {
       const artifact = await this.artifact(artifactId);
       const cr = await this.changeRequest(artifactId, number);
@@ -363,7 +387,7 @@ export class Artifacts {
         await this.options.store.updateChangeRequest(cr.id, { status: 'merged', mergedVersion: number_, updatedAt: new Date() });
         await this.writeOpenList(artifactId);
         await this.options.hooks?.onMainMoved?.({ artifact, version, overlaps: await this.overlaps(artifactId, version) }).catch(() => undefined);
-        return { merged: true, version };
+        return { merged: true, version, published: null };
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
