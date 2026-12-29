@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 (2026-12-29)
+
+- **Screenshots of any part of a page:** `previewScreenshot` takes `fullPage`, `selector` (one element) and `scrollY` (the screen at a scroll position), passed to the `screenshot` option as a frame.
+
 ## 0.3.1 (2026-12-29)
 
 - **Checkouts at the same time no longer collide:** each uses its own index instead of the repository's (a preview building while a version is published failed on `index.lock`).

@@ -132,7 +132,22 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
 
   extend type Query {
     "A picture of one page of a revision's preview, on a phone or a desktop (the preview is built first if needed)."
-    previewScreenshot("The artifact's id." artifactId: ID!, "main, v<number>, cr/<number> or a commit." revision: String = "main", "The page's path." path: String = "/", "phone or desktop." device: String = "desktop"): PreviewScreenshot
+    previewScreenshot(
+      "The artifact's id."
+      artifactId: ID!
+      "main, v<number>, cr/<number> or a commit."
+      revision: String = "main"
+      "The page's path."
+      path: String = "/"
+      "phone or desktop."
+      device: String = "desktop"
+      "The whole page, top to bottom, instead of one screen."
+      fullPage: Boolean = false
+      "Only the element this CSS selector matches first (such as footer or [data-block=reviews])."
+      selector: String
+      "The screen after scrolling down this many pixels; 0 when left out."
+      scrollY: Int = 0
+    ): PreviewScreenshot
     "The caller's artifacts."
     artifacts: [Artifact!]!
     "One artifact by id; null when it isn't the caller's."
@@ -181,7 +196,7 @@ export interface ArtifactsResolverOptions<Context> {
   /** The files a new artifact starts with (EndofSzn: the storefront template). Without it, createArtifact refuses. */
   starterFiles?(context: Context): Promise<Record<string, string | Buffer>>;
   /** A picture of a page of a commit's preview (the product builds the preview if needed); null when it can't. */
-  screenshot?(artifact: ArtifactRecord, commit: string, path: string, device: 'phone' | 'desktop'): Promise<string | null>;
+  screenshot?(artifact: ArtifactRecord, commit: string, path: string, device: 'phone' | 'desktop', frame?: { fullPage?: boolean; selector?: string; scrollY?: number }): Promise<string | null>;
   /** Where a commit's preview is, once built (the product's buildPreview hook made it); null otherwise. */
   previewUrl?(artifact: ArtifactRecord, commit: string): string | null | Promise<string | null>;
 }
@@ -250,14 +265,19 @@ export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Co
         const found = await store.getArtifact(args.id);
         return found && found.owner === options.ownerOf(context) ? artifact(found) : null;
       },
-      previewScreenshot: async (_: unknown, args: { artifactId: string; revision?: string | null; path?: string | null; device?: string | null }, context: Context) => {
+      previewScreenshot: async (
+        _: unknown,
+        args: { artifactId: string; revision?: string | null; path?: string | null; device?: string | null; fullPage?: boolean | null; selector?: string | null; scrollY?: number | null },
+        context: Context,
+      ) => {
         await allow('read', context);
         const found = await mine(args.artifactId, context);
         if (!options.screenshot) throw new ArtifactError('Previews have no pictures here', 'state');
         const revision = args.revision ?? 'main';
         const device = args.device === 'phone' ? 'phone' : 'desktop';
         const path = `/${(args.path ?? '/').replace(/^\/+/, '')}`;
-        const url = await options.screenshot(found, await artifacts.resolve(found.id, revision), path, device);
+        const frame = { fullPage: Boolean(args.fullPage), ...(args.selector ? { selector: args.selector } : {}), scrollY: Math.max(0, args.scrollY ?? 0) };
+        const url = await options.screenshot(found, await artifacts.resolve(found.id, revision), path, device, frame);
         return url ? { revision, path, device, url } : null;
       },
       liveVersion: async (_: unknown, __: unknown, context: Context) => {
