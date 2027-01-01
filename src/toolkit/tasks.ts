@@ -53,6 +53,7 @@ async function start(config: ToolkitConfig, args: string[], out: Out): Promise<n
   const command = rest.map(word => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`)).join(' ');
   const { task } = (await call(config, 'POST', '/tasks', { command, label, cwd: process.cwd() })) as { task: TaskView };
   out(`task ${task.number} started · ${task.label}\n`);
+  out(`Its result is delivered by itself when it ends: don't wait or poll for it. \`tasks output ${task.number}\` shows what it has printed so far.\n`);
   return EXIT.ok;
 }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 (2027-01-01)
+
+- **`tasks start` says what happens next:** after `task <n> started`, a line that the result is delivered by itself
+  when the task ends (so agents don't wait or poll) and that `tasks output <n>` shows what it has printed so far.
+
 ## 0.5.0 (2027-01-01)
 
 - **Preview pictures on any screen.** `previewScreenshot` takes `device` phone (390×844), tablet (834×1194), laptop

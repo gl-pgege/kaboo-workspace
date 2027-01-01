@@ -136,6 +136,7 @@ test('tasks start returns at once; the command reports its own end, with its out
   const started = await workspace.run(owner, `mkdir -p ~/work/site && cd ~/work/site && tasks start --label "Counting" -- sh -c 'pwd; echo one; echo two'`);
   assert.equal(started.kind, 'done');
   assert.match(started.output, /^task 1 started · Counting$/m);
+  assert.match(started.output, /^Its result is delivered by itself when it ends: don't wait or poll for it\. `tasks output 1` shows what it has printed so far\.$/m);
   const task = await done;
   assert.deepEqual([task.number, task.status, task.exitCode, task.summary], [1, 'passed', 0, 'Finished: two']);
   const sandbox = [...provider.sandboxes.values()][0];
