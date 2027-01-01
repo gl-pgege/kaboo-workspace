@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (2027-01-01)
+
+- **A provider refusing to keep a computer awake never stops the work.** A started command was marked couldn't run
+  when `keepAwake` threw (an E2B cluster whose longest sandbox lifetime is under the one asked for). The work now runs
+  regardless (the computer may pause and resume with it when next used), and the new `onWarning` option reports it.
+
 ## 0.4.0 (2027-01-01)
 
 Background tasks: long work runs without anyone waiting on it, and no timer decides anything.
