@@ -70,9 +70,19 @@ async function shell(source: string, origin: string, loop: boolean, depth: numbe
 
 async function simple(command: SimpleCommand, origin: string, loop: boolean, depth: number, options: AnalyseOptions, out: Analysis): Promise<void> {
   let words = command.words;
-  // Prefixes that run the rest as a command.
-  while (words.length && ['sudo', 'env', 'nohup', 'exec', 'command', 'nice', 'timeout', 'xargs', 'watch'].includes(words[0].text)) {
+  // Prefixes that run the rest as a command. `tasks start [--label <text>] -- <command>` runs it in the background, so
+  // what it runs is checked like anything else.
+  while (words.length && (['sudo', 'env', 'nohup', 'exec', 'command', 'nice', 'timeout', 'xargs', 'watch'].includes(words[0].text) || (words[0].text === 'tasks' && words[1]?.text === 'start'))) {
     const prefix = words.shift()!.text;
+    if (prefix === 'tasks') {
+      words.shift();
+      while (words.length && words[0].text.startsWith('-')) {
+        const option = words.shift()!.text;
+        if (option === '--') break;
+        if (option === '--label') words.shift();
+      }
+      continue;
+    }
     while (words.length && (words[0].text.startsWith('-') || (prefix === 'timeout' && /^\d/.test(words[0].text)) || (prefix === 'env' && words[0].text.includes('=')))) words.shift();
   }
   if (!words.length) return;

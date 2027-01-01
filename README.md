@@ -16,7 +16,27 @@ product (EndofSzn) adopts it. See CHANGELOG.md.
 | `@pgege/kaboo-workspace/artifacts` | in your backend | Versioned artifacts on plain git: change requests, a merge queue with checks on the combined result, squash merges as versions, and a live pointer. You supply the checks, preview builds and deploys. |
 | `@pgege/kaboo-workspace/skills` | in your backend | Skills in the open Agent Skills format (`<name>/SKILL.md`), by audience, synced read-only into computers. |
 | `@pgege/kaboo-workspace/manifest` and the `kaboo-workspace` command | at build time | Turns your GraphQL schema (plus a description overlay and directives) into a command manifest, and checks the schema is documented well enough to generate from. |
-| The toolkit (GitHub release assets) | inside the sandbox | One standalone executable: the command-line runner you name (EndofSzn calls it `eos`), `view`, and git's credential helper. |
+| The toolkit (GitHub release assets) | inside the sandbox | One standalone executable: the command-line runner you name (EndofSzn calls it `eos`), `view`, `tasks`, and git's credential helper. |
+
+## Background tasks
+
+Long work runs without anyone waiting on it, and its end is delivered to the product once. `Tasks` (in `/server`)
+keeps them: each belongs to a chat, is numbered within it, and ends exactly once as passed, failed, couldn't run or
+stopped. `onFinished` tells the product; a delivery that fails is made again by the next one that succeeds and at
+start-up, so write it idempotently.
+
+- **In the computer:** `tasks start [--label "…"] -- <command>` runs a command in the background and prints
+  `task <n> started` at once. It's checked like any command (a change to the product only if the command that started
+  it was approved for it), gets its own token while it runs, keeps its output in `~/tasks/<n>.log`, and reports its own
+  end. `tasks`, `tasks show <n>`, `tasks output <n>` (pipeable) and `tasks stop <n>` read and stop them. There is no
+  `tasks wait`: the product hands a task's result to the agent as its next turn.
+- **Pushes:** `gitHandler`'s `onPushed(push, pusher, check)` gets the accepted push and a `check` that runs its checks
+  and preview; start it as a task and answer at once, so `git push` returns in seconds.
+- **A call whose caller gave up:** pass `run()` an `AbortSignal`; if it aborts while the command runs, the command
+  carries on as a task.
+- **Computers stay awake** while a started command runs in them (`Sandbox.keepAwake`; E2B otherwise pauses a sandbox a
+  set time after it was last connected to). A computer the provider lost closes its running commands as couldn't run.
+- Mount `tasksHandler(workspace)` where computers reach the service, and pass that address as `service`.
 
 ## How a product uses it
 

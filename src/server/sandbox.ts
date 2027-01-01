@@ -28,6 +28,11 @@ export interface Sandbox {
   readFile(path: string): Promise<Buffer | null>;
   /** Stop paying for it while idle, keeping its files (where the provider can); resumed by `connect`. */
   pause?(): Promise<void>;
+  /**
+   * Keeps the computer from pausing while background work runs in it (`true`), or hands it back to its idle rule
+   * (`false`). Providers whose computers don't pause on their own leave it out.
+   */
+  keepAwake?(awake: boolean): Promise<void>;
   kill(): Promise<void>;
 }
 

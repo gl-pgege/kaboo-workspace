@@ -19,6 +19,10 @@ export interface ToolkitConfig {
   workDir: string;
   /** The file `view` appends picture paths to, for the server to attach to the command's result. */
   viewList?: string;
+  /** The workspace service, for `tasks`. */
+  service?: string;
+  /** Where background commands keep their output (`~/tasks`). */
+  tasksDir: string;
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): ToolkitConfig {
@@ -30,6 +34,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ToolkitConfig 
     filesDir: env.KABOO_WORKSPACE_FILES ?? join(home, 'files'),
     workDir: env.KABOO_WORKSPACE_WORK ?? join(home, 'work'),
     viewList: env.KABOO_WORKSPACE_VIEW || undefined,
+    service: env.KABOO_WORKSPACE_SERVICE || undefined,
+    tasksDir: join(home, 'tasks'),
   };
 }
 

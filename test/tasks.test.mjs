@@ -1,0 +1,190 @@
+import { strict as assert } from 'node:assert';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { generateManifest, loadSchema } from '@pgege/kaboo-workspace/manifest';
+import { analyse, MemoryStore, Tasks, tasksHandler, Workspace } from '@pgege/kaboo-workspace/server';
+import { LocalProvider, linkToolkit } from './fixtures/local-computer.mjs';
+
+const schema = loadSchema(readFileSync(new URL('./fixtures/shop.graphql', import.meta.url), 'utf8'));
+const manifest = generateManifest(schema, { tool: 'eos' });
+const main = new URL('../dist/toolkit/main.js', import.meta.url).pathname;
+const owner = { chat: 'chat-1', run: 'run-1', toolCall: 'call-1', actingFor: 'ann' };
+
+/** Resolves with the next task the product is told has ended. */
+function nextFinished(finished) {
+  return new Promise(resolve => finished.waiters.push(resolve));
+}
+
+test('a task ends exactly once, and a start with a running task\'s key joins it', async () => {
+  const ended = [];
+  const tasks = new Tasks({ store: new MemoryStore(), onFinished: task => ended.push(task) });
+  const first = await tasks.start(owner, { kind: 'checks', label: 'Checking draft 3', key: 'design-1:abc' });
+  const again = await tasks.start(owner, { kind: 'checks', label: 'Checking draft 3', key: 'design-1:abc' });
+  assert.equal(first.joined, false);
+  assert.equal(again.joined, true);
+  assert.equal(again.task.id, first.task.id);
+  assert.equal(first.task.number, 1);
+  assert.ok(await tasks.finish(first.task.id, { status: 'passed', summary: 'All passed' }));
+  assert.equal(await tasks.finish(first.task.id, { status: 'failed' }), null);
+  assert.deepEqual(ended.map(task => task.status), ['passed']);
+  const next = await tasks.start(owner, { kind: 'checks', label: 'Checking draft 3', key: 'design-1:abc' });
+  assert.equal(next.joined, false, 'the key is free once its task ended');
+  assert.equal(next.task.number, 2);
+});
+
+test('work that throws ends as couldn\'t run; a failed delivery is made by the next one that succeeds', async () => {
+  const store = new MemoryStore();
+  const delivered = [];
+  let reachable = false;
+  const tasks = new Tasks({
+    store,
+    onFinished: task => {
+      if (!reachable) throw new Error('the product is down');
+      delivered.push(task.number);
+    },
+    onError: () => undefined,
+  });
+  const { task } = await tasks.start(owner, { kind: 'checks', label: 'Broken' });
+  const ended = await tasks.perform(task, async () => {
+    throw new Error('no sandbox');
+  });
+  assert.equal(ended.status, 'couldnt');
+  assert.match(ended.summary, /no sandbox/);
+  assert.deepEqual(delivered, []);
+  assert.equal((await store.undeliveredTasks()).length, 1);
+  reachable = true;
+  const second = await tasks.start(owner, { kind: 'checks', label: 'Fine' });
+  await tasks.finish(second.task.id, { status: 'passed' });
+  assert.deepEqual(delivered, [2, 1]);
+  assert.equal((await store.undeliveredTasks()).length, 0);
+});
+
+test('after a restart: undelivered ends are delivered, and running server work runs again', async () => {
+  const store = new MemoryStore();
+  const before = new Tasks({ store, onFinished: () => { throw new Error('down'); }, onError: () => undefined });
+  const lost = await before.start(owner, { kind: 'checks', label: 'Checks', subject: { commit: 'abc' } });
+  const command = await before.start(owner, { kind: 'command', label: 'npm ci', scriptRun: 'run-x' });
+  const undelivered = await before.start(owner, { kind: 'checks', label: 'Done before the restart' });
+  await before.finish(undelivered.task.id, { status: 'passed' });
+
+  const delivered = [];
+  const after = new Tasks({ store, onFinished: task => delivered.push([task.number, task.status]) });
+  await after.recover(task => (task.kind === 'checks' ? async () => ({ status: 'passed', summary: `Checked ${task.subject.commit}` }) : null));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(delivered, [[3, 'passed'], [1, 'passed']]);
+  assert.equal((await store.getTaskById(command.task.id)).status, 'running', 'a command reports its own end');
+  assert.equal((await store.getTaskById(lost.task.id)).summary, 'Checked abc');
+});
+
+test('tasks start is read through: what it runs is checked like any command', async () => {
+  const read = command => analyse(command, { manifest, tools: ['eos'], cwd: '/home/agent', readFile: async () => null, analysePython: async () => [] });
+  const change = await read(`tasks start --label "Repricing" -- eos products update --input '{"id":"1","price":1200}'`);
+  assert.deepEqual(change.invocations.map(item => item.command.effect), ['change']);
+  const viaShell = await read(`tasks start --label x -- sh -c 'eos products update --input "{}"'`);
+  assert.deepEqual(viaShell.invocations.map(item => item.command.effect), ['change']);
+  const hidden = await read('tasks start -- $TOOL products update');
+  assert.equal(hidden.invocations.length, 0);
+  const listing = await read('tasks output 3 | grep eos');
+  assert.equal(listing.invocations.length, 0, 'other tasks actions run nothing');
+});
+
+let server;
+let workspace;
+let provider;
+const finished = { waiters: [], all: [] };
+
+before(async () => {
+  const base = new URL('../.test-computers/', import.meta.url).pathname;
+  mkdirSync(base, { recursive: true });
+  const root = realpathSync(mkdtempSync(join(base, 'tasks-')));
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  linkToolkit(bin, main);
+  writeFileSync(join(root, 'manifest.json'), JSON.stringify(manifest));
+  const store = new MemoryStore();
+  const tasks = new Tasks({
+    store,
+    onFinished: task => {
+      finished.all.push(task);
+      finished.waiters.shift()?.(task);
+    },
+  });
+  let handle = () => undefined;
+  server = createServer((request, response) => handle(request, response));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  provider = new LocalProvider(root, bin);
+  workspace = new Workspace({
+    provider,
+    store,
+    manifest,
+    api: `http://127.0.0.1:${server.address().port}/graphql`,
+    service: `http://127.0.0.1:${server.address().port}`,
+    manifestPath: join(root, 'manifest.json'),
+    tasks,
+  });
+  handle = tasksHandler(workspace);
+});
+
+after(() => server.close());
+
+test('tasks start returns at once; the command reports its own end, with its output kept for tasks output', async () => {
+  const done = nextFinished(finished);
+  const started = await workspace.run(owner, `mkdir -p ~/work/site && cd ~/work/site && tasks start --label "Counting" -- sh -c 'pwd; echo one; echo two'`);
+  assert.equal(started.kind, 'done');
+  assert.match(started.output, /^task 1 started · Counting$/m);
+  const task = await done;
+  assert.deepEqual([task.number, task.status, task.exitCode, task.summary], [1, 'passed', 0, 'Finished: two']);
+  const sandbox = [...provider.sandboxes.values()][0];
+  assert.equal(sandbox.awake[0], true, 'kept awake while it ran');
+  assert.equal(sandbox.awake.at(-1), false, 'back to idle once nothing runs');
+  const output = await workspace.run({ ...owner, toolCall: 'call-2' }, 'tasks output 1 | tail -2');
+  assert.equal(output.output, 'one\ntwo');
+  const ranIn = await workspace.run({ ...owner, toolCall: 'call-3' }, 'tasks output 1 | head -1');
+  assert.match(ranIn.output, /\/home\/agent\/work\/site$/, 'it ran in the folder tasks start was called from');
+  const listed = await workspace.run({ ...owner, toolCall: 'call-4' }, 'tasks -q; tasks show 1 --json');
+  assert.match(listed.output, /^1$/m);
+  assert.equal(JSON.parse(listed.output.slice(listed.output.indexOf('{'))).status, 'passed');
+});
+
+test('a failing background command ends failed, with its last line', async () => {
+  const done = nextFinished(finished);
+  await workspace.run({ ...owner, toolCall: 'call-5' }, `tasks start -- sh -c 'echo "Error: no such file" >&2; exit 3'`);
+  const task = await done;
+  assert.deepEqual([task.status, task.exitCode, task.summary], ['failed', 3, 'Exit 3: Error: no such file']);
+});
+
+test('a change in the background asks first, as part of the command that starts it', async () => {
+  const asked = await workspace.run({ ...owner, toolCall: 'call-6' }, `tasks start -- eos products update --input '{"id":"1","price":1200}'`);
+  assert.equal(asked.kind, 'approval');
+});
+
+test('tasks stop ends a background command and everything it started', async () => {
+  const done = nextFinished(finished);
+  const started = await workspace.run({ ...owner, toolCall: 'call-7' }, `tasks start --label "Sleeping" -- sh -c 'sleep 30 & sleep 30'`);
+  const number = /task (\d+) started/.exec(started.output)[1];
+  const stopped = await workspace.run({ ...owner, toolCall: 'call-8' }, `tasks stop ${number}`);
+  assert.equal(stopped.output, `task ${number} stopped`);
+  const task = await done;
+  assert.deepEqual([String(task.number), task.status], [number, 'stopped']);
+  const again = await workspace.run({ ...owner, toolCall: 'call-9' }, `tasks stop ${number}`);
+  assert.match(again.output, /already ended \(stopped\)/);
+});
+
+test('a command whose caller gave up keeps running and becomes a task', async () => {
+  const done = nextFinished(finished);
+  const caller = new AbortController();
+  const result = workspace.run({ ...owner, toolCall: 'call-10' }, 'sleep 1; echo late', undefined, caller.signal);
+  setTimeout(() => caller.abort(), 200);
+  await result;
+  const task = await done;
+  assert.deepEqual([task.kind, task.status, task.summary], ['command', 'passed', 'Finished: late']);
+  const output = await workspace.run({ ...owner, toolCall: 'call-11' }, `tasks output ${task.number}`);
+  assert.equal(output.output, 'late');
+});
+
+test('tasks outside a command the workspace runs are refused', async () => {
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/tasks`, { headers: { authorization: 'Bearer nope' } });
+  assert.equal(response.status, 401);
+});

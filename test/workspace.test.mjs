@@ -1,79 +1,18 @@
 import { strict as assert } from 'node:assert';
-import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { graphql, GraphQLError } from 'graphql';
 import { generateManifest, loadSchema } from '@pgege/kaboo-workspace/manifest';
 import { MemoryStore, Workspace } from '@pgege/kaboo-workspace/server';
+import { LocalProvider } from './fixtures/local-computer.mjs';
 
 const schema = loadSchema(readFileSync(new URL('./fixtures/shop.graphql', import.meta.url), 'utf8'));
 const manifest = generateManifest(schema, { tool: 'eos' });
 const main = new URL('../dist/toolkit/main.js', import.meta.url).pathname;
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
-/** A sandbox provider for tests: each computer is a temporary folder on this machine, commands run with bash. */
-class LocalProvider {
-  name = 'local';
-  sandboxes = new Map();
-  constructor(root, bin) {
-    this.root = root;
-    this.bin = bin;
-  }
-  async create({ key, env }) {
-    const id = `local-${this.sandboxes.size + 1}`;
-    const sandbox = new LocalSandbox(id, join(this.root, id), this.bin, env);
-    this.sandboxes.set(id, sandbox);
-    return sandbox;
-  }
-  async connect(id) {
-    return this.sandboxes.get(id) ?? null;
-  }
-}
-
-class LocalSandbox {
-  constructor(id, dir, bin, env) {
-    this.id = id;
-    this.dir = dir;
-    this.bin = bin;
-    this.env = env ?? {};
-    mkdirSync(join(dir, 'home/agent'), { recursive: true });
-    mkdirSync(join(dir, 'tmp'), { recursive: true });
-  }
-  // Paths inside the computer are absolute (/home/agent/…, /tmp/…); they live under this sandbox's folder.
-  map(path) {
-    return join(this.dir, path);
-  }
-  exec(command, options = {}) {
-    // Rewrite the computer's absolute paths to this sandbox's folder, for commands and the tool's environment.
-    // Only paths that start with /home/agent or /tmp/ (at the start or after a space, quote, = or :), in one pass,
-    // so a real folder that merely contains "/tmp/" is left alone.
-    const rewrite = text => text.replace(/(^|[\s'"=:])(\/home\/agent|\/tmp\/)/g, (_, lead, path) => `${lead}${path === '/home/agent' ? this.map('/home/agent') : `${this.map('/tmp')}/`}`);
-    const env = Object.fromEntries(Object.entries({ ...this.env, ...options.env }).map(([key, value]) => [key, rewrite(String(value))]));
-    return new Promise(resolve => {
-      const child = spawn('bash', ['-c', rewrite(command)], { cwd: options.cwd ? rewrite(options.cwd) : this.map('/home/agent'), env: { ...process.env, PATH: `${this.bin}:${process.env.PATH}`, HOME: this.map('/home/agent'), ...env } });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', chunk => {
-        stdout += chunk;
-        options.onOutput?.(String(chunk), 'stdout');
-      });
-      child.stderr.on('data', chunk => (stderr += chunk));
-      child.on('close', code => resolve({ exitCode: code ?? 1, stdout: stdout.replaceAll(this.dir, ''), stderr: stderr.replaceAll(this.dir, ''), timedOut: false }));
-    });
-  }
-  async writeFile(path, data, mode) {
-    mkdirSync(dirname(this.map(path)), { recursive: true });
-    writeFileSync(this.map(path), data);
-    if (mode !== undefined) chmodSync(this.map(path), mode);
-  }
-  async readFile(path) {
-    const mapped = existsSync(path) && path.startsWith(this.dir) ? path : this.map(path);
-    return existsSync(mapped) ? readFileSync(mapped) : null;
-  }
-  async kill() {}
-}
 
 let server;
 let workspace;

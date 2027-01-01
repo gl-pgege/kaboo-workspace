@@ -43,6 +43,18 @@ export class ArtifactError extends Error {
   }
 }
 
+/** A push that landed on a change request: which one, and the commit it's at now. */
+export interface AcceptedPush {
+  artifactId: string;
+  changeRequest: ChangeRequestRecord;
+  commit: string;
+}
+
+/** A pushed commit, checked. */
+export interface PushResult extends AcceptedPush {
+  checks: CheckItem[];
+}
+
 export type MergeOutcome = { merged: true; version: VersionRecord; published: { live: boolean; items: CheckItem[] } | null } | { merged: false; reason: 'conflict'; files: string[] } | { merged: false; reason: 'checks'; items: CheckItem[] } | { merged: false; reason: 'empty' };
 
 const SERVICE_ENV = { KABOO_WORKSPACE_SERVICE: '1' };
@@ -309,23 +321,37 @@ export class Artifacts {
   }
 
   /**
-   * After a push to a change request (the git HTTP handler calls it): runs the push checks and builds its preview.
-   * Failures never block the push; they're recorded against the commit.
+   * A push landed on a change request (the git HTTP handler calls it): records it and says which commit it landed,
+   * without checking anything, so the push can return at once. {@link Artifacts.checkPush} checks it.
    */
-  async pushed(artifactId: string, branch: string): Promise<{ changeRequest: ChangeRequestRecord; commit: string; checks: CheckItem[] } | null> {
-    const artifact = await this.artifact(artifactId);
+  async acceptPush(artifactId: string, branch: string): Promise<AcceptedPush | null> {
     const cr = (await this.options.store.changeRequests(artifactId, 'open')).find(item => item.branch === branch);
     if (!cr) return null;
     const commit = (await git(['rev-parse', `refs/heads/${branch}`], { cwd: this.repoPath(artifactId) })).trim();
     await this.options.store.updateChangeRequest(cr.id, { updatedAt: new Date() });
-    const dir = await this.checkout(artifactId, commit);
+    return { artifactId, changeRequest: cr, commit };
+  }
+
+  /**
+   * Runs a pushed commit's push checks and builds its preview. Failures never undo the push; they're recorded against
+   * the commit, and checks already run for it aren't run again.
+   */
+  async checkPush(push: AcceptedPush): Promise<PushResult> {
+    const artifact = await this.artifact(push.artifactId);
+    const dir = await this.checkout(push.artifactId, push.commit);
     try {
-      const checks = await this.runChecks('push', artifact, commit, dir);
-      await this.options.hooks?.buildPreview?.({ artifact, changeRequest: cr, commit, dir }).catch(() => undefined);
-      return { changeRequest: cr, commit, checks };
+      const checks = await this.runChecks('push', artifact, push.commit, dir);
+      await this.options.hooks?.buildPreview?.({ artifact, changeRequest: push.changeRequest, commit: push.commit, dir }).catch(() => undefined);
+      return { ...push, checks };
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  }
+
+  /** {@link Artifacts.acceptPush} then {@link Artifacts.checkPush}, for edits saved in the product, which wait for both. */
+  async pushed(artifactId: string, branch: string): Promise<PushResult | null> {
+    const push = await this.acceptPush(artifactId, branch);
+    return push ? this.checkPush(push) : null;
   }
 
   /**

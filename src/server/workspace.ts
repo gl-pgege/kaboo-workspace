@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { extname, posix } from 'node:path';
 import { approvalReply, Approvals } from '../approvals';
 import { newToken, sha256 } from '../core/hash';
-import type { ScriptRunRecord, WorkspaceStore } from '../core/store';
+import type { ScriptRunRecord, TaskRecord, WorkspaceStore } from '../core/store';
+import type { Tasks } from '../core/tasks';
 import type { Manifest } from '../manifest/types';
 import { analyse, PYTHON_ANALYSER, type Analysis, type PythonFinding } from './analyse';
 import { scriptCard, stepLabel, type ScriptCard, type StepLabels } from './card';
@@ -42,6 +43,13 @@ export interface WorkspaceOptions {
   /** The script card's title (default: "Run a command that changes things"). */
   cardTitle?: string;
   limits?: Partial<Limits>;
+  /**
+   * Background work: `tasks start` in a computer starts a command as a task, a call whose caller gave up becomes one,
+   * and `tasks` reads them. Without it, `tasks start` is refused.
+   */
+  tasks?: Tasks;
+  /** Where a computer reaches this service for `tasks` (the toolkit's KABOO_WORKSPACE_SERVICE). */
+  service?: string;
 }
 
 export interface Limits {
@@ -126,10 +134,21 @@ export class Workspace {
       const sandbox = await provider.connect(record.sandboxId);
       if (sandbox) {
         await store.putComputer({ ...record, lastUsedAt: new Date() });
+        // Connecting hands the computer back to its idle rule; background work in it keeps it awake.
+        if (await this.runsCommands(context.chat)) await sandbox.keepAwake?.(true);
         return { sandbox, cold: false };
       }
     }
-    const sandbox = await provider.create({ key: context.chat, env: { KABOO_WORKSPACE_API: this.options.api, ...(this.options.manifestPath ? { KABOO_WORKSPACE_MANIFEST: this.options.manifestPath } : {}) } });
+    // The chat's computer is gone (the provider lost it): what ran in the background there ended with it.
+    if (record) await this.closeLostCommands(context.chat);
+    const sandbox = await provider.create({
+      key: context.chat,
+      env: {
+        KABOO_WORKSPACE_API: this.options.api,
+        ...(this.options.service ? { KABOO_WORKSPACE_SERVICE: this.options.service } : {}),
+        ...(this.options.manifestPath ? { KABOO_WORKSPACE_MANIFEST: this.options.manifestPath } : {}),
+      },
+    });
     await sandbox.exec(`mkdir -p ${quote(posix.join(this.home, 'files'))} ${quote(posix.join(this.home, 'work'))}`);
     await this.options.prepare?.(sandbox, context);
     const now = new Date();
@@ -141,14 +160,18 @@ export class Workspace {
    * The `sandbox_run` tool. Called again with the same tool call after the person decides, it finds its record and
    * runs (or reports the decline) instead of asking again.
    */
-  async run(context: RunContext, command: string, onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void): Promise<RunResult> {
+  /**
+   * Runs a command in the chat's computer and returns its result. With `signal`, a caller that gives up while the
+   * command runs doesn't stop it: the command becomes a task, and its result goes to the product like any task's.
+   */
+  async run(context: RunContext, command: string, onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void, signal?: AbortSignal): Promise<RunResult> {
     const started = performance.now();
     const marks: Partial<RunTimings> = {};
-    const outcome = await this.runTimed(context, command, marks, onOutput);
+    const outcome = await this.runTimed(context, command, marks, onOutput, signal);
     return { ...outcome, timings: { computer: 0, cold: false, analyse: 0, records: 0, ...marks, total: Math.round(performance.now() - started) } };
   }
 
-  private async runTimed(context: RunContext, command: string, marks: Partial<RunTimings>, onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void): Promise<RunOutcome> {
+  private async runTimed(context: RunContext, command: string, marks: Partial<RunTimings>, onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void, signal?: AbortSignal): Promise<RunOutcome> {
     const { store } = this.options;
     let mark = performance.now();
     const lap = () => {
@@ -200,7 +223,7 @@ export class Workspace {
       await store.createScriptRun(record);
     }
     marks.records = lap();
-    return this.execute(sandbox, context, record, command, analysis, label, marks, onOutput);
+    return this.execute(sandbox, context, record, command, analysis, label, marks, onOutput, signal);
   }
 
   /** For the product's API: whose call a command token carries, while its command runs. */
@@ -240,6 +263,7 @@ export class Workspace {
     label: string,
     marks: Partial<RunTimings>,
     onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void,
+    signal?: AbortSignal,
   ): Promise<RunOutcome> {
     const { store } = this.options;
     let mark = performance.now();
@@ -252,6 +276,17 @@ export class Workspace {
     const token = newToken();
     const viewList = `/tmp/kaboo-workspace-view-${record.id}`;
     await store.updateScriptRun(record.id, { status: 'running', tokenHash: sha256(token) });
+    // The caller giving up (the gateway abandons a long tool call) doesn't stop the command: it becomes a task.
+    let adopted: Promise<TaskRecord | null> = Promise.resolve(null);
+    const adopt = () => {
+      if (!this.options.tasks) return;
+      adopted = this.options.tasks
+        .start(context, { kind: 'command', label, scriptRun: record.id, command })
+        .then(started => started.task)
+        .catch(() => null);
+    };
+    if (signal?.aborted) adopt();
+    else signal?.addEventListener('abort', adopt, { once: true });
     let result;
     try {
       await this.options.refresh?.(sandbox, context);
@@ -260,18 +295,28 @@ export class Workspace {
         cwd: this.home,
         timeoutMs: this.limits.timeoutMs,
         onOutput,
-        env: {
-          KABOO_WORKSPACE_TOKEN: token,
-          KABOO_WORKSPACE_VIEW: viewList,
-          KABOO_WORKSPACE_API: this.options.api,
-          ...(this.options.manifestPath ? { KABOO_WORKSPACE_MANIFEST: this.options.manifestPath } : {}),
-        },
+        env: { ...this.commandEnv(token), KABOO_WORKSPACE_VIEW: viewList },
       });
       marks.exec = lap();
     } finally {
+      signal?.removeEventListener('abort', adopt);
       await store.updateScriptRun(record.id, { status: 'finished', tokenHash: undefined, finishedAt: new Date() });
     }
     const full = [result.stdout, result.stderr].filter(text => text.trim()).join(result.stdout.endsWith('\n') ? '' : '\n');
+    const task = await adopted;
+    if (task) {
+      // Nobody is waiting for this result any more: it becomes the task's, delivered like any other.
+      const base = posix.join(this.home, 'tasks', String(task.number));
+      await sandbox.exec(`mkdir -p ${quote(posix.dirname(base))}`).catch(() => undefined);
+      await sandbox.writeFile(`${base}.log`, full).catch(() => undefined);
+      const last = full.trimEnd().split('\n').reverse().find(line => line.trim())?.trim().slice(0, 200);
+      await this.options.tasks!.finish(task.id, {
+        status: result.exitCode === 0 ? 'passed' : 'failed',
+        exitCode: result.exitCode,
+        summary: result.exitCode === 0 ? `Finished${last ? `: ${last}` : '.'}` : `Exit ${result.exitCode}${last ? `: ${last}` : ''}`,
+        result: { exitCode: result.exitCode, tail: full.trimEnd().split('\n').slice(-20).join('\n') },
+      });
+    }
     await sandbox.writeFile(posix.join(this.home, 'work', '.last-output'), full).catch(() => undefined);
     const { text, trimmed } = trim(full, this.limits.outputChars);
     const { pictures, notes } = await this.pictures(sandbox, viewList);
@@ -279,6 +324,154 @@ export class Workspace {
     if (analysis.skills.length) await this.options.onSkillsRead?.(analysis.skills, context);
     marks.collect = lap();
     return { kind: 'done', exitCode: result.exitCode, timedOut: result.timedOut, output: text, trimmed, pictures, notes, skills: analysis.skills, label };
+  }
+
+  /**
+   * `tasks start` in a computer: starts `command` as a task in the background of the computer the calling command runs
+   * in, in the folder it ran from, and returns at once. The command is checked like any other: written literally, and
+   * a change to the product only when the command that started it was approved for it. It gets its own token, good while
+   * it runs, and reports its own end (`tasks done`), so nothing here waits on it.
+   */
+  async background(token: string, command: string, options: { label?: string; cwd?: string } = {}): Promise<{ task: TaskRecord } | { refused: string }> {
+    const tasks = this.options.tasks;
+    if (!tasks) return { refused: 'Background commands are not available here.' };
+    const { store } = this.options;
+    const parent = await this.liveRun(token);
+    if (!parent) return { refused: 'tasks start only works inside a command the workspace runs.' };
+    const context: RunContext = { chat: parent.chat, run: parent.run, toolCall: parent.toolCall, actingFor: parent.actingFor };
+    const sandbox = await this.computer(context);
+    const analysis = await this.analyse(sandbox, command);
+    if (analysis.unresolved.length) return { refused: `Not started: every ${this.tools[0]} call must be written literally.\n${analysis.unresolved.map(line => `- ${line}`).join('\n')}` };
+    const operations = [...new Set(analysis.invocations.filter(item => item.command.effect === 'change').map(item => item.command.operation))];
+    if (operations.length) {
+      const approved = parent.changesStore ? await this.operationsOf(sandbox, parent.command) : [];
+      const outside = operations.filter(operation => !approved.includes(operation));
+      if (outside.length) return { refused: `Not started: ${outside.join(', ')} changes the store, and the command that started it wasn't approved for it. Run the change as its own command.` };
+    }
+    const id = randomUUID();
+    const childToken = newToken();
+    const scriptHash = sha256(command);
+    const child: ScriptRunRecord = {
+      ...this.newRecord(id, { ...context, toolCall: `${parent.toolCall}:task:${id}` }, command, scriptHash, operations.length > 0, 'running'),
+      tokenHash: sha256(childToken),
+    };
+    await store.createScriptRun(child);
+    const { task } = await tasks.start(context, { kind: 'command', label: options.label?.trim() || stepLabel(analysis, this.options.labels), scriptRun: id, command });
+    const dir = posix.join(this.home, 'tasks');
+    const base = posix.join(dir, String(task.number));
+    // The wrapper finds its files next to itself, then runs the command from the folder `tasks start` ran in.
+    const wrapper = [
+      `base="$(cd "$(dirname "$0")" && pwd)/${task.number}"`,
+      'echo $$ > "$base.pid"',
+      `cd ${quote(options.cwd || this.home)} 2>/dev/null || cd`,
+      'bash -l "$base.cmd" > "$base.log" 2>&1',
+      'echo $? > "$base.exit"',
+      `tasks done ${task.number}`,
+      '',
+    ].join('\n');
+    try {
+      await sandbox.exec(`mkdir -p ${quote(dir)}`);
+      await sandbox.writeFile(`${base}.cmd`, `${command}\n`);
+      await sandbox.writeFile(`${base}.run`, wrapper);
+      await sandbox.keepAwake?.(true);
+      // Its own session, with nothing attached, so it outlives the command that started it.
+      const started = await sandbox.exec(`setsid bash ${quote(`${base}.run`)} > /dev/null 2>&1 < /dev/null &`, { env: this.commandEnv(childToken) });
+      if (started.exitCode !== 0) throw new Error(started.stderr.trim() || `exit ${started.exitCode}`);
+    } catch (error) {
+      await this.endCommand(task, child.id, { status: 'couldnt', summary: `It couldn't start: ${(error as Error).message}` });
+      return { refused: `Not started: ${(error as Error).message}` };
+    }
+    return { task };
+  }
+
+  /** `tasks done <n>`, run by a background command's wrapper with its own token when the command has ended. */
+  async commandDone(token: string, number: number): Promise<TaskRecord | null> {
+    const owner = await this.resolveToken(token);
+    if (!owner) return null;
+    const task = await this.options.tasks?.get(owner.chat, number);
+    if (!task || task.scriptRun !== owner.scriptRun || task.status !== 'running') return null;
+    const sandbox = await this.computer({ chat: owner.chat, run: owner.run, toolCall: owner.toolCall, actingFor: owner.actingFor });
+    const base = posix.join(this.home, 'tasks', String(number));
+    const exitCode = Number((await sandbox.readFile(`${base}.exit`))?.toString('utf8').trim() ?? NaN);
+    const log = (await sandbox.readFile(`${base}.log`))?.toString('utf8') ?? '';
+    const tail = log.trimEnd().split('\n').slice(-20).join('\n');
+    const last = tail.split('\n').reverse().find(line => line.trim())?.trim().slice(0, 200);
+    const passed = exitCode === 0;
+    return this.endCommand(task, owner.scriptRun, {
+      status: Number.isNaN(exitCode) ? 'couldnt' : passed ? 'passed' : 'failed',
+      exitCode: Number.isNaN(exitCode) ? undefined : exitCode,
+      summary: Number.isNaN(exitCode) ? 'It ended without an exit code.' : passed ? `Finished${last ? `: ${last}` : '.'}` : `Exit ${exitCode}${last ? `: ${last}` : ''}`,
+      result: { exitCode: Number.isNaN(exitCode) ? null : exitCode, tail },
+    });
+  }
+
+  /** `tasks stop <n>`: stops a background command of the calling command's chat. Server work always finishes. */
+  async stopTask(token: string, number: number): Promise<{ task: TaskRecord } | { refused: string }> {
+    const caller = await this.liveRun(token);
+    if (!caller) return { refused: 'tasks only works inside a command the workspace runs.' };
+    const task = await this.options.tasks?.get(caller.chat, number);
+    if (!task) return { refused: `No task ${number} in this chat.` };
+    if (task.status !== 'running') return { refused: `Task ${number} has already ended (${task.status}).` };
+    if (task.kind !== 'command' || !task.scriptRun) return { refused: `Task ${number} is the workspace's own work and always finishes.` };
+    const sandbox = await this.computer({ chat: caller.chat, run: caller.run, toolCall: caller.toolCall, actingFor: caller.actingFor });
+    const pid = posix.join(this.home, 'tasks', `${number}.pid`);
+    // The wrapper leads its own session, so the whole group ends with it, including whatever the command started.
+    await sandbox.exec(`kill -TERM -- -$(cat ${quote(pid)}) 2>/dev/null; true`);
+    const stopped = await this.endCommand(task, task.scriptRun, { status: 'stopped', summary: 'Stopped.' });
+    return { task: stopped ?? task };
+  }
+
+  /** The calling command's chat's tasks, for `tasks`. */
+  async tasksFor(token: string, options: { running?: boolean; number?: number } = {}): Promise<TaskRecord[] | null> {
+    const caller = await this.liveRun(token);
+    if (!caller || !this.options.tasks) return null;
+    if (options.number !== undefined) {
+      const task = await this.options.tasks.get(caller.chat, options.number);
+      return task ? [task] : [];
+    }
+    return this.options.tasks.list(caller.chat, { running: options.running });
+  }
+
+  private async endCommand(task: TaskRecord, scriptRun: string, end: Parameters<Tasks['finish']>[1]): Promise<TaskRecord | null> {
+    await this.options.store.updateScriptRun(scriptRun, { status: 'finished', tokenHash: undefined, finishedAt: new Date() });
+    // The computer goes back to its idle rule before the result is delivered, unless other work still runs in it.
+    if (!(await this.runsCommands(task.chat, task.id))) {
+      const record = await this.options.store.getComputer(task.chat);
+      const sandbox = record ? await this.options.provider.connect(record.sandboxId) : null;
+      await sandbox?.keepAwake?.(false);
+    }
+    return this.options.tasks!.finish(task.id, end);
+  }
+
+  private async runsCommands(chat: string, except?: string): Promise<boolean> {
+    return Boolean(this.options.tasks && (await this.options.tasks.list(chat, { running: true })).some(task => task.kind === 'command' && task.id !== except));
+  }
+
+  private async closeLostCommands(chat: string): Promise<void> {
+    for (const task of (await this.options.tasks?.list(chat, { running: true })) ?? []) {
+      if (task.kind === 'command' && task.scriptRun) await this.endCommand(task, task.scriptRun, { status: 'couldnt', summary: 'The computer it ran in stopped.' });
+    }
+  }
+
+  /** The script run a live command token belongs to. */
+  private async liveRun(token: string): Promise<ScriptRunRecord | null> {
+    if (!token) return null;
+    const record = await this.options.store.getScriptRunByTokenHash(sha256(token));
+    return record && record.status === 'running' ? record : null;
+  }
+
+  private async operationsOf(sandbox: Sandbox, command: string): Promise<string[]> {
+    const analysis = await this.analyse(sandbox, command);
+    return [...new Set(analysis.invocations.filter(item => item.command.effect === 'change').map(item => item.command.operation))];
+  }
+
+  private commandEnv(token: string): Record<string, string> {
+    return {
+      KABOO_WORKSPACE_TOKEN: token,
+      KABOO_WORKSPACE_API: this.options.api,
+      ...(this.options.service ? { KABOO_WORKSPACE_SERVICE: this.options.service } : {}),
+      ...(this.options.manifestPath ? { KABOO_WORKSPACE_MANIFEST: this.options.manifestPath } : {}),
+    };
   }
 
   private analyse(sandbox: Sandbox, command: string): Promise<Analysis> {

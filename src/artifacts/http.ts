@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Artifacts } from './service';
+import type { AcceptedPush, Artifacts, PushResult } from './service';
 
 export interface GitHandlerOptions {
   artifacts: Artifacts;
@@ -15,13 +15,12 @@ export interface GitHandlerOptions {
   authorize(request: { token: string; artifactId: string; write: boolean }): Promise<{ user: string; context?: Record<string, unknown> } | null>;
   /** The URL prefix the handler is mounted at (default `/git`): repositories are `<prefix>/<artifactId>.git`. */
   prefix?: string;
-  /** Called after a push lands on a change request, with what the service did (checks, preview). */
-  onPushed?(result: PushResult, pusher: Pusher): void;
   /**
-   * The lines `git push` prints (as `remote:` lines) when a push to a change request has been checked; by default its
-   * checks. A product adds its own, such as the preview's address.
+   * A push landed on a change request. The product starts its checks by calling `check` (the push checks, then the
+   * preview), typically as a background task, and returns the lines `git push` prints (as `remote:` lines) at once,
+   * such as "Checks started (task 7)". The push returns as soon as this does, so don't wait for `check` here.
    */
-  describePush?(result: PushResult, pusher: Pusher): string[] | Promise<string[]>;
+  onPushed(push: AcceptedPush, pusher: Pusher, check: () => Promise<PushResult>): string[] | Promise<string[]>;
 }
 
 /** Who pushed: the name and any context the product's `authorize` returned for the request. */
@@ -30,19 +29,18 @@ export interface Pusher {
   context: Record<string, unknown>;
 }
 
-type PushResult = NonNullable<Awaited<ReturnType<Artifacts['pushed']>>>;
-
 const ZERO = /^0+$/;
 
-/** The default push report: each check and how it went. */
-export function describeChecks(result: PushResult): string[] {
+/** A checked push, as lines: each check and how it went. */
+export function describeChecks(result: Pick<PushResult, 'changeRequest' | 'commit' | 'checks'>): string[] {
   const lines = result.checks.map(item => `${item.status === 'passed' ? 'passed' : item.status === 'failed' ? 'FAILED' : "couldn't run"}  ${item.name}${item.status !== 'passed' && item.message ? `: ${item.message.split('\n').slice(0, 20).join('\n    ')}` : ''}`);
   return [`${result.changeRequest.branch} at ${result.commit.slice(0, 7)} checked:`, ...(lines.length ? lines : ['(no checks)'])];
 }
 
 /**
  * The git server's side of the post-receive hook: a local socket the hook connects to with the pushed branches. Each
- * change request branch is checked (and previewed) before the socket closes, so the push returns when that's done.
+ * change request branch is accepted and handed to the product, which starts its checks; the socket closes with the
+ * product's lines, so the push returns without waiting for the checks.
  */
 function pushSocket(options: GitHandlerOptions, pushers: Map<string, Pusher>): Promise<string> {
   const path = join(tmpdir(), `kaboo-workspace-push-${process.pid}-${randomUUID().slice(0, 8)}.sock`);
@@ -56,14 +54,13 @@ function pushSocket(options: GitHandlerOptions, pushers: Map<string, Pusher>): P
         const pusher = (push && pushers.get(push)) || { user: 'unknown', context: {} };
         for (const update of updates) {
           if (!update.ref.startsWith('refs/heads/cr/') || ZERO.test(update.new)) continue;
-          const result = await options.artifacts.pushed(artifactId, update.ref.slice('refs/heads/'.length));
-          if (!result) continue;
-          options.onPushed?.(result, pusher);
-          const lines = await (options.describePush ?? describeChecks)(result, pusher);
-          connection.write(`${lines.join('\n')}\n`);
+          const push = await options.artifacts.acceptPush(artifactId, update.ref.slice('refs/heads/'.length));
+          if (!push) continue;
+          const lines = await options.onPushed(push, pusher, () => options.artifacts.checkPush(push));
+          if (lines.length) connection.write(`${lines.join('\n')}\n`);
         }
       } catch (error) {
-        connection.write(`The push landed, but its checks failed to run: ${(error as Error).message}\n`);
+        connection.write(`The push landed, but its checks didn't start: ${(error as Error).message}\n`);
       }
       connection.end();
     });
@@ -126,7 +123,7 @@ export function gitHandler(options: GitHandlerOptions): (request: IncomingMessag
       REMOTE_ADDR: request.socket.remoteAddress ?? '',
       // Pushes over HTTP never carry the service's mark: main stays merge-only.
       KABOO_WORKSPACE_SERVICE: '',
-      // The post-receive hook reports the push here and waits for its checks, so the push returns with them.
+      // The post-receive hook reports the push here and prints what the product says (its checks start meanwhile).
       ...(write ? { KABOO_WORKSPACE_PUSH_SOCKET: await socket!, KABOO_WORKSPACE_ARTIFACT: artifactId, KABOO_WORKSPACE_PUSH: pushId!, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` } : {}),
     });
     if (pushId) pushers.delete(pushId);

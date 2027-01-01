@@ -1,4 +1,4 @@
-import type { ApprovalKind, ApprovalRecord, ComputerRecord, ScriptRunRecord, WorkspaceStore } from './store';
+import type { ApprovalKind, ApprovalRecord, ComputerRecord, ScriptRunRecord, TaskEnd, TaskRecord, WorkspaceStore } from './store';
 
 /**
  * The store over any SQL database that speaks Postgres: pass a function that runs a parameterised query and returns
@@ -49,7 +49,54 @@ create table if not exists kw_script_run (
   created_at timestamptz not null,
   finished_at timestamptz
 );
+create table if not exists kw_task (
+  id text primary key,
+  chat text not null,
+  number integer not null,
+  run text not null,
+  tool_call text not null,
+  acting_for text not null,
+  kind text not null,
+  label text not null,
+  key text,
+  subject jsonb,
+  script_run text,
+  command text,
+  status text not null,
+  exit_code integer,
+  summary text,
+  result jsonb,
+  created_at timestamptz not null,
+  finished_at timestamptz,
+  delivered_at timestamptz,
+  unique (chat, number)
+);
+create index if not exists kw_task_undelivered on kw_task (finished_at) where status <> 'running' and delivered_at is null;
+create unique index if not exists kw_task_running_key on kw_task (key) where status = 'running' and key is not null;
+create index if not exists kw_task_running on kw_task (chat) where status = 'running';
 `;
+
+const TASK_COLUMNS: Record<keyof TaskRecord, string> = {
+  id: 'id',
+  chat: 'chat',
+  number: 'number',
+  run: 'run',
+  toolCall: 'tool_call',
+  actingFor: 'acting_for',
+  kind: 'kind',
+  label: 'label',
+  key: 'key',
+  subject: 'subject',
+  scriptRun: 'script_run',
+  command: 'command',
+  status: 'status',
+  exitCode: 'exit_code',
+  summary: 'summary',
+  result: 'result',
+  createdAt: 'created_at',
+  finishedAt: 'finished_at',
+  deliveredAt: 'delivered_at',
+};
 
 const RUN_COLUMNS: Record<keyof ScriptRunRecord, string> = {
   id: 'id',
@@ -165,5 +212,69 @@ export class SqlStore implements WorkspaceStore {
   async unspentApproval(chat: string, subject: string) {
     const rows = await this.query(`select * from kw_approval where chat = $1 and subject = $2 and decision = 'approved' and reach = 'once' and used_at is null order by created_at limit 1`, [chat, subject]);
     return fromRow<ApprovalRecord>(rows[0], APPROVAL_COLUMNS);
+  }
+
+  async startTask(record: Omit<TaskRecord, 'number'>) {
+    // The number is the chat's next one. A running task that holds the key turns the insert into a no-op (the partial
+    // unique index); the task that holds it comes back instead. Two starts in one chat at the same moment can pick the
+    // same number: the (chat, number) constraint refuses one, which numbers itself again.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const rows = await this.query(
+        `insert into kw_task (id, chat, number, run, tool_call, acting_for, kind, label, key, subject, script_run, command, status, created_at)
+         select $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13 from kw_task where chat = $2
+         on conflict do nothing
+         returning *`,
+        [
+          record.id,
+          record.chat,
+          record.run,
+          record.toolCall,
+          record.actingFor,
+          record.kind,
+          record.label,
+          record.key ?? null,
+          record.subject ? JSON.stringify(record.subject) : null,
+          record.scriptRun ?? null,
+          record.command ?? null,
+          record.status,
+          record.createdAt,
+        ],
+      );
+      if (rows[0]) return { task: fromRow<TaskRecord>(rows[0], TASK_COLUMNS)!, joined: false };
+      if (record.key) {
+        const [holder] = await this.query(`select * from kw_task where key = $1 and status = 'running'`, [record.key]);
+        if (holder) return { task: fromRow<TaskRecord>(holder, TASK_COLUMNS)!, joined: true };
+      }
+    }
+    throw new Error('Could not number the task');
+  }
+  async finishTask(id: string, end: TaskEnd) {
+    const rows = await this.query(
+      `update kw_task set status = $2, exit_code = $3, summary = $4, result = $5, finished_at = now() where id = $1 and status = 'running' returning *`,
+      [id, end.status, end.exitCode ?? null, end.summary ?? null, end.result === undefined ? null : JSON.stringify(end.result)],
+    );
+    return fromRow<TaskRecord>(rows[0], TASK_COLUMNS);
+  }
+  async getTask(chat: string, number: number) {
+    return fromRow<TaskRecord>((await this.query('select * from kw_task where chat = $1 and number = $2', [chat, number]))[0], TASK_COLUMNS);
+  }
+  async getTaskById(id: string) {
+    return fromRow<TaskRecord>((await this.query('select * from kw_task where id = $1', [id]))[0], TASK_COLUMNS);
+  }
+  async tasks(chat: string, options: { running?: boolean; limit?: number } = {}) {
+    const rows = await this.query(
+      `select * from kw_task where chat = $1 ${options.running ? "and status = 'running'" : ''} order by number desc limit $2`,
+      [chat, options.limit ?? 50],
+    );
+    return rows.map(row => fromRow<TaskRecord>(row, TASK_COLUMNS)!);
+  }
+  async runningTasks() {
+    return (await this.query(`select * from kw_task where status = 'running'`)).map(row => fromRow<TaskRecord>(row, TASK_COLUMNS)!);
+  }
+  async undeliveredTasks() {
+    return (await this.query(`select * from kw_task where status <> 'running' and delivered_at is null order by finished_at`)).map(row => fromRow<TaskRecord>(row, TASK_COLUMNS)!);
+  }
+  async markTaskDelivered(id: string) {
+    await this.query('update kw_task set delivered_at = now() where id = $1', [id]);
   }
 }

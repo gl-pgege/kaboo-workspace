@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, test } from 'node:test';
 import { promisify } from 'node:util';
-import { Artifacts, gitHandler, MemoryArtifactStore } from '@pgege/kaboo-workspace/artifacts';
+import { Artifacts, describeChecks, gitHandler, MemoryArtifactStore } from '@pgege/kaboo-workspace/artifacts';
 
 const run = promisify(execFile);
 const sh = (cwd, ...args) => run('git', args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_AUTHOR_NAME: 'agent', GIT_AUTHOR_EMAIL: 'a@x', GIT_COMMITTER_NAME: 'agent', GIT_COMMITTER_EMAIL: 'a@x' } }).then(result => result.stdout.trim());
@@ -41,7 +41,11 @@ before(async () => {
   const handler = gitHandler({
     artifacts,
     authorize: async ({ token, write }) => (token === 'good' || (token === 'reader' && !write) ? { user: 'ann', context: { run: 'run-1' } } : null),
-    onPushed: (result, pusher) => pushes.push({ ...result, pusher }),
+    // Like a product: start the checks in the background and answer the push at once.
+    onPushed: (push, pusher, check) => {
+      pushes.push({ ...push, pusher, checked: check() });
+      return [`Checks started for ${push.changeRequest.branch}`];
+    },
   });
   server = createServer((request, response) => handler(request, response));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -93,13 +97,16 @@ test('a change request: push work, checks recorded, merged as one squashed versi
   await sh(dir, 'add', '.');
   await sh(dir, 'commit', '-qm', 'wip 2');
   const pushedBefore = pushes.length;
-  // The push returns once it's been checked, with the results as remote: lines.
+  // The push returns with what the product says; the checks run after it.
   const pushed = await run('git', ['push', 'origin', cr.branch], { cwd: dir, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   assert.equal(pushes.length, pushedBefore + 1, pushed.stderr);
-  assert.match(pushed.stderr, /remote: cr\/1-bolder-hero at [0-9a-f]{7} checked: *\nremote: passed  types/);
+  assert.match(pushed.stderr, /remote: Checks started for cr\/1-bolder-hero/);
   assert.equal(pushes.at(-1).changeRequest.number, 1);
   assert.deepEqual(pushes.at(-1).pusher, { user: 'ann', context: { run: 'run-1' } });
-  assert.deepEqual(pushes.at(-1).checks.map(item => item.name), ['types']);
+  const checked = await pushes.at(-1).checked;
+  assert.equal(checked.commit, pushes.at(-1).commit);
+  assert.deepEqual(checked.checks.map(item => item.name), ['types']);
+  assert.deepEqual(describeChecks(checked).slice(1), ['passed  types']);
   const outcome = await artifacts.merge(artifact.id, 1, 'ann');
   assert.equal(outcome.merged, true);
   assert.deepEqual([outcome.version.number, outcome.version.title, outcome.version.changeRequest], [2, 'Bolder hero!', 1]);

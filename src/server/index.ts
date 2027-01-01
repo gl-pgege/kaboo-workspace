@@ -10,5 +10,7 @@ export { E2BProvider, type E2BOptions } from './providers/e2b';
 export { analyse, PYTHON_ANALYSER, type Analysis, type AnalyseOptions, type Invocation, type PythonFinding } from './analyse';
 export { parseShell, type SimpleCommand, type Word } from './shell';
 export { scriptCard, stepLabel, type ScriptCard, type StepLabels } from './card';
-export { MemoryStore, type ComputerRecord, type ScriptRunRecord, type WorkspaceStore } from '../core/store';
+export { MemoryStore, type ComputerRecord, type ScriptRunRecord, type TaskEnd, type TaskKind, type TaskRecord, type TaskStatus, type WorkspaceStore } from '../core/store';
+export { Tasks, type TaskOutcome, type TaskOwner, type TaskSpec, type TasksOptions } from '../core/tasks';
+export { tasksHandler } from './tasks-http';
 export { SqlStore, MIGRATION, type Query } from '../core/sql-store';

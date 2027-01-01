@@ -11,6 +11,8 @@ export interface E2BOptions {
   template: string;
   /** Idle time before a sandbox pauses. */
   idleMs?: number;
+  /** How long a sandbox stays up while background work runs in it (E2B's longest, 24 hours, by default). */
+  awakeMs?: number;
   /** Outbound hosts or CIDRs a sandbox may reach; everything else is refused. Empty means E2B's default. */
   allowOut?: string[];
   /** Passed to the SDK: `apiKey`, `domain` for a self-hosted E2B, and so on. */
@@ -22,6 +24,8 @@ export interface E2BOptions {
 }
 
 const DEFAULT_IDLE_MS = 5 * 60_000;
+/** E2B's longest sandbox lifetime. */
+const MAX_AWAKE_MS = 24 * 60 * 60_000;
 const LONG_COMMAND = 100_000;
 
 async function sdk(): Promise<{ Sandbox: typeof E2BSandbox }> {
@@ -114,6 +118,14 @@ class E2BWorkspace implements Sandbox {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * E2B pauses a sandbox a set time after it was last connected to, whether or not anything runs in it, so background
+   * work would freeze. Awake, it gets E2B's longest lifetime; back to idle, the usual time.
+   */
+  async keepAwake(awake: boolean): Promise<void> {
+    await this.sandbox.setTimeout(awake ? (this.options.awakeMs ?? MAX_AWAKE_MS) : (this.options.idleMs ?? DEFAULT_IDLE_MS));
   }
 
   async pause(): Promise<void> {
