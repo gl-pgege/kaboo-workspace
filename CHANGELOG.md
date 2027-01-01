@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10 (2027-01-01)
+
+- **A flag followed by a short flag is true:** `--full-page -q` no longer takes `-q` as the flag's value (it failed with "--full-page is true or false, not \"-q\""); `-q` and `-f` still count.
+
 ## 0.3.9 (2026-12-29)
 
 - **Step labels in the person's words:** calls share a verb ("Looking up products and customers"), recipe reads use the skill's title, and common programs get plain labels ("Installing packages", "Sharing changes"); never the tool's name or file paths. A product words its own with the `labels` option (`StepLabels`: skill titles, recipe wording, program labels, the idle label). The analysis records the programs a command runs (`programs`).
