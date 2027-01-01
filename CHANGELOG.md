@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.0 (2027-01-01)
+
+Background tasks: long work runs without anyone waiting on it, and no timer decides anything.
+
+- **`Tasks`** (`/server`): work that ends exactly once (`passed`, `failed`, `couldnt`, `stopped`), numbered per chat. A
+  start with a running task's `key` joins it. `onFinished` delivers each end once; a failed delivery is made again by
+  the next one that succeeds and by `recover()` at start-up, which also hands running server work back to run again.
+  Stores gain the task methods (`kw_task`).
+- **`tasks` in the computer:** `tasks start [--label] -- <command>` runs a command in the background (in the folder it
+  ran from, its output in `~/tasks/<n>.log`) and prints `task <n> started` at once; `tasks`, `tasks show`,
+  `tasks output` (pipeable) and `tasks stop` read and stop them. A started command is analysed like any other (the
+  analysis reads through `tasks start`), may change the product only if the command that started it was approved for
+  it, gets its own token while it runs, and reports its own end. Serve it with `tasksHandler(workspace)` and pass
+  `service`, the address computers reach it at (`KABOO_WORKSPACE_SERVICE`). (`bg` was the first name: it's a bash
+  builtin, so it can't be a command.)
+- **Breaking: pushes return at once.** `gitHandler`'s `onPushed(push, pusher, check)` replaces `onPushed(result)` and
+  `describePush`: it gets the accepted push and a `check` that runs its checks and preview, and returns the lines
+  `git push` prints. `Artifacts.acceptPush` and `checkPush` split `pushed`, which remains for edits saved in the
+  product. New types `AcceptedPush` and `PushResult`.
+- **A call whose caller gave up becomes a task:** `run(context, command, onOutput, signal)`; an abort while the command
+  runs lets it carry on, and its result is delivered like any task's.
+- **Computers stay awake while work runs in them:** `Sandbox.keepAwake` (E2B: its longest lifetime while a started
+  command runs, `awakeMs`), and a computer the provider lost closes its running commands as couldn't run.
+
 ## 0.3.10 (2027-01-01)
 
 - **A flag followed by a short flag is true:** `--full-page -q` no longer takes `-q` as the flag's value (it failed with "--full-page is true or false, not \"-q\""); `-q` and `-f` still count.
