@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2 (2027-01-01)
+
+- **Skills can change after a computer has them.** `syncSkills` made the copy read-only folders and all, so the next
+  sync couldn't remove it ("Permission denied") and every command in that computer failed until it was made again.
+  The old copy is made writable just before it's replaced. A test now syncs twice on a real computer.
+
 ## 0.4.1 (2027-01-01)
 
 - **A provider refusing to keep a computer awake never stops the work.** A started command was marked couldn't run
