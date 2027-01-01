@@ -10,6 +10,8 @@ import { parseValue, readRecords } from './values';
 /** Flags every command understands, besides its own arguments. */
 const OWN = new Set(['json', 'jsonl', 'all', 'limit', 'fields', 'out', 'from', 'q', 'quiet', 'help', 'vars', 'f']);
 const BOOLEAN = new Set(['json', 'jsonl', 'all', 'q', 'quiet', 'help']);
+/** The toolkit's short flags, which never read as another flag's value. */
+const SHORT = new Set(['-q', '-f']);
 const PAGE = 100;
 
 interface Parsed {
@@ -38,7 +40,8 @@ export function parse(argv: string[]): Parsed {
     const name = token.slice(2, eq === -1 ? undefined : eq);
     let value: string;
     if (eq !== -1) value = token.slice(eq + 1);
-    else if (BOOLEAN.has(name) || argv[i + 1] === undefined || argv[i + 1].startsWith('--')) value = 'true';
+    // A flag followed by another flag (`--full-page -q`) has no value of its own: it's true, as a bare flag at the end is.
+    else if (BOOLEAN.has(name) || argv[i + 1] === undefined || argv[i + 1].startsWith('--') || SHORT.has(argv[i + 1])) value = 'true';
     else value = argv[++i];
     flags.set(name, [...(flags.get(name) ?? []), value]);
   }

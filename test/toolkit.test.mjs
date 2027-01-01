@@ -271,3 +271,11 @@ test('with raw GraphQL turned off, api is refused with a pointer to the commands
   const open = await eos(['api', 'query', '{ me }']);
   assert.equal(open.code, 0);
 });
+
+test('a flag followed by a short flag is true, and the short flag still counts', async () => {
+  const { parse } = await import('../dist/toolkit/runner.js');
+  const parsed = parse(['products', 'list', '--full-page', '-q']);
+  assert.deepEqual(parsed.flags.get('full-page'), ['true']);
+  assert.deepEqual(parsed.flags.get('q'), ['true']);
+  assert.deepEqual(parse(['x', '--name', 'Tee']).flags.get('name'), ['Tee']);
+});
