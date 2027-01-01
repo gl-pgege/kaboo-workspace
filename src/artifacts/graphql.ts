@@ -1,3 +1,4 @@
+import { previewScreen, type PreviewScreen } from './screens';
 import { ArtifactError, type Artifacts, type CheckTier } from './service';
 import type { ArtifactRecord, ArtifactStore, ChangeRequestRecord, VersionRecord } from './store';
 
@@ -128,8 +129,12 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
     "The revision it shows."
     revision: String!
     path: String!
-    "phone or desktop."
+    "The kind of screen: phone, tablet, laptop, desktop or wide."
     device: String!
+    "The screen's width in CSS pixels."
+    width: Int!
+    "The screen's height in CSS pixels."
+    height: Int!
     "The picture (a data: URL, or a link); eos saves it to a file."
     url: String!
   }
@@ -143,7 +148,11 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
   extend type Query {
     "The owner's design settings."
     artifactSettings: ArtifactSettings!
-    "A picture of one page of a revision's preview, on a phone or a desktop (the preview is built first if needed)."
+    """
+    A picture of one page of a revision's preview on a screen (the preview is built first if needed): a phone
+    (390×844), tablet (834×1194), laptop (1280×800), desktop (1366×900) or wide screen (1920×1080), or any size with
+    width and height. Phones and tablets render as touch devices with a mobile browser.
+    """
     previewScreenshot(
       "The artifact's id."
       artifactId: ID!
@@ -151,8 +160,12 @@ export const ARTIFACTS_SDL = /* GraphQL */ `
       revision: String = "main"
       "The page's path."
       path: String = "/"
-      "phone or desktop."
+      "The kind of screen: phone, tablet, laptop, desktop or wide."
       device: String = "desktop"
+      "The screen's width in CSS pixels, 320 to 2560, instead of the device's (a 360-wide phone: device phone, width 360)."
+      width: Int
+      "The screen's height in CSS pixels, 480 to 4000, instead of the device's."
+      height: Int
       "The whole page, top to bottom, instead of one screen."
       fullPage: Boolean = false
       "Only the element this CSS selector matches first (such as footer or [data-block=reviews])."
@@ -209,8 +222,8 @@ export interface ArtifactsResolverOptions<Context> {
   gitUrl(artifactId: string): string;
   /** The files a new artifact starts with (EndofSzn: the storefront template). Without it, createArtifact refuses. */
   starterFiles?(context: Context): Promise<Record<string, string | Buffer>>;
-  /** A picture of a page of a commit's preview (the product builds the preview if needed); null when it can't. */
-  screenshot?(artifact: ArtifactRecord, commit: string, path: string, device: 'phone' | 'desktop', frame?: { fullPage?: boolean; selector?: string; scrollY?: number }): Promise<string | null>;
+  /** A picture of a page of a commit's preview on a screen (the product builds the preview if needed); null when it can't. */
+  screenshot?(artifact: ArtifactRecord, commit: string, path: string, screen: PreviewScreen, frame?: { fullPage?: boolean; selector?: string; scrollY?: number }): Promise<string | null>;
   /** Where a commit's preview is, once built (the product's buildPreview hook made it); null otherwise. */
   previewUrl?(artifact: ArtifactRecord, commit: string): string | null | Promise<string | null>;
 }
@@ -281,18 +294,18 @@ export function artifactsResolvers<Context>(options: ArtifactsResolverOptions<Co
       },
       previewScreenshot: async (
         _: unknown,
-        args: { artifactId: string; revision?: string | null; path?: string | null; device?: string | null; fullPage?: boolean | null; selector?: string | null; scrollY?: number | null },
+        args: { artifactId: string; revision?: string | null; path?: string | null; device?: string | null; width?: number | null; height?: number | null; fullPage?: boolean | null; selector?: string | null; scrollY?: number | null },
         context: Context,
       ) => {
         await allow('read', context);
         const found = await mine(args.artifactId, context);
         if (!options.screenshot) throw new ArtifactError('Previews have no pictures here', 'state');
         const revision = args.revision ?? 'main';
-        const device = args.device === 'phone' ? 'phone' : 'desktop';
+        const screen = previewScreen(args.device, args.width, args.height);
         const path = `/${(args.path ?? '/').replace(/^\/+/, '')}`;
         const frame = { fullPage: Boolean(args.fullPage), ...(args.selector ? { selector: args.selector } : {}), scrollY: Math.max(0, args.scrollY ?? 0) };
-        const url = await options.screenshot(found, await artifacts.resolve(found.id, revision), path, device, frame);
-        return url ? { revision, path, device, url } : null;
+        const url = await options.screenshot(found, await artifacts.resolve(found.id, revision), path, screen, frame);
+        return url ? { revision, path, ...screen, url } : null;
       },
       artifactSettings: async (_: unknown, __: unknown, context: Context) => {
         await allow('read', context);

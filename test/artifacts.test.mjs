@@ -214,6 +214,31 @@ test('the GraphQL module: generated commands for change requests, merging and go
   assert.equal((await ask('{ artifact(id: "nope") { name } }')).data.artifact, null);
 });
 
+test('preview pictures on any screen: the kinds at their usual sizes, or any width and height in range', async () => {
+  const { buildSchema, graphql } = await import('graphql');
+  const { ARTIFACTS_SDL, artifactsResolvers } = await import('@pgege/kaboo-workspace/artifacts');
+  const sdl = ARTIFACTS_SDL.replace(/extend type/g, 'type');
+  const asked = [];
+  const resolvers = artifactsResolvers({
+    artifacts,
+    store: artifacts.options.store,
+    ownerOf: () => 'store-1',
+    userOf: () => 'ann',
+    gitUrl: id => `https://git.example/${id}.git`,
+    screenshot: async (_, commit, path, screen) => (asked.push(screen), `data:image/jpeg;base64,${Buffer.from(`${path} ${screen.width}x${screen.height}`).toString('base64')}`),
+  });
+  const flat = Object.fromEntries(Object.entries({ ...resolvers.Query, ...resolvers.Mutation }).map(([key, fn]) => [key, (args, context) => fn(null, args, context)]));
+  const ask = source => graphql({ schema: buildSchema(sdl), source, rootValue: flat, contextValue: {} }).then(result => JSON.parse(JSON.stringify(result)));
+  const shot = fields => ask(`{ previewScreenshot(artifactId: "${artifact.id}", revision: "v1", ${fields}) { device width height } }`);
+  assert.deepEqual((await shot('device: "tablet"')).data.previewScreenshot, { device: 'tablet', width: 834, height: 1194 });
+  assert.deepEqual((await shot('device: "wide"')).data.previewScreenshot, { device: 'wide', width: 1920, height: 1080 });
+  assert.deepEqual((await shot('device: "phone", width: 360')).data.previewScreenshot, { device: 'phone', width: 360, height: 844 });
+  assert.deepEqual((await shot('width: 1440, height: 2000')).data.previewScreenshot, { device: 'desktop', width: 1440, height: 2000 });
+  assert.match((await shot('device: "watch"')).errors[0].message, /no watch screen: use phone, tablet, laptop, desktop, wide/);
+  assert.match((await shot('width: 100')).errors[0].message, /320 to 2560 pixels wide/);
+  assert.deepEqual(asked.at(-1), { device: 'desktop', width: 1440, height: 2000 });
+});
+
 test('files, trees and diffs at any revision; saved edits commit to a change request like a push', async () => {
   const mine = await artifacts.create('store-2', 'edits', { 'app.txt': 'one\n', 'docs/a.md': 'A\n' }, 'ann');
   const cr = await artifacts.openChangeRequest(mine.id, 'Edit the text', 'ann');
