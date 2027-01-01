@@ -1,10 +1,11 @@
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildSchema, graphql } from 'graphql';
 import { parseSkill, SkillLibrary, SKILLS_SDL, skillsResolvers, syncSkills } from '@pgege/kaboo-workspace/skills';
+import { LocalProvider } from './fixtures/local-computer.mjs';
 
 const root = new URL('./fixtures/skills', import.meta.url).pathname;
 
@@ -72,6 +73,21 @@ test('syncing writes the skills once, read-only, and again only when they change
   // The same, from a bundle another service sent.
   assert.equal((await syncSkills(sandbox, library.bundle('merchant'))).changed, false);
   assert.equal((await syncSkills(sandbox, { version: 'other', files: [{ path: 'x/SKILL.md', data: Buffer.from('x') }] })).changed, true);
+});
+
+test('syncing again after the skills change replaces the read-only copy, on a real computer', async () => {
+  const base = new URL('../.test-computers/', import.meta.url).pathname;
+  mkdirSync(base, { recursive: true });
+  const computer = await new LocalProvider(realpathSync(mkdtempSync(join(base, 'skills-'))), '/usr/bin').create({ key: 'chat' });
+  const folder = '/tmp/skills';
+  await syncSkills(computer, { version: 'one', files: [{ path: 'a/SKILL.md', data: Buffer.from('first') }, { path: 'gone/SKILL.md', data: Buffer.from('old') }] }, { folder });
+  const locked = await computer.exec(`touch ${folder}/a/new 2>&1; echo $?`);
+  assert.match(locked.stdout, /Permission denied/, 'the copy is read-only');
+  const second = await syncSkills(computer, { version: 'two', files: [{ path: 'a/SKILL.md', data: Buffer.from('second') }] }, { folder });
+  assert.equal(second.changed, true);
+  assert.equal((await computer.readFile(`${folder}/a/SKILL.md`)).toString(), 'second');
+  assert.equal(await computer.readFile(`${folder}/gone/SKILL.md`), null, 'removed skills disappear');
+  await computer.exec(`chmod -R u+w ${folder}`);
 });
 
 test('the GraphQL module lists, searches, shows and records uses, by audience', async () => {

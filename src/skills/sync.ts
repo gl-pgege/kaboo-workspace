@@ -26,8 +26,9 @@ export async function syncSkills(sandbox: Sandbox, source: SkillLibrary | SkillB
   await sandbox.exec(`rm -rf ${quote(staging)} && mkdir -p ${quote(staging)}`);
   for (const file of files) await sandbox.writeFile(posix.join(staging, file.path), file.data);
   await sandbox.writeFile(posix.join(staging, '.version'), version);
-  // Swap the folder in whole, then make it read-only: a copy of the product's skills, not the agent's to edit.
-  const swap = `rm -rf ${quote(folder)} && mv ${quote(staging)} ${quote(folder)} && chmod -R a-w ${quote(folder)}`;
+  // Swap the folder in whole, then make it read-only: a copy of the product's skills, not the agent's to edit. The old
+  // copy is read-only too (its folders included, so nothing in them can be removed): it's made writable to go.
+  const swap = `{ [ ! -e ${quote(folder)} ] || chmod -R u+w ${quote(folder)}; } && rm -rf ${quote(folder)} && mv ${quote(staging)} ${quote(folder)} && chmod -R a-w ${quote(folder)}`;
   const result = await sandbox.exec(swap);
   if (result.exitCode !== 0) throw new Error(`Syncing skills failed: ${result.stderr.trim()}`);
   return { changed: true, version };
