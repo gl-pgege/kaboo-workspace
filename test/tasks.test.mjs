@@ -94,6 +94,7 @@ let server;
 let workspace;
 let provider;
 const finished = { waiters: [], all: [] };
+const warnings = [];
 
 before(async () => {
   const base = new URL('../.test-computers/', import.meta.url).pathname;
@@ -123,6 +124,7 @@ before(async () => {
     service: `http://127.0.0.1:${server.address().port}`,
     manifestPath: join(root, 'manifest.json'),
     tasks,
+    onWarning: message => warnings.push(message),
   });
   handle = tasksHandler(workspace);
 });
@@ -182,6 +184,23 @@ test('a command whose caller gave up keeps running and becomes a task', async ()
   assert.deepEqual([task.kind, task.status, task.summary], ['command', 'passed', 'Finished: late']);
   const output = await workspace.run({ ...owner, toolCall: 'call-11' }, `tasks output ${task.number}`);
   assert.equal(output.output, 'late');
+});
+
+test('a provider refusing to keep the computer awake never stops the work', async () => {
+  const sandbox = [...provider.sandboxes.values()][0];
+  const keepAwake = sandbox.keepAwake;
+  sandbox.keepAwake = async () => {
+    throw new Error('timeout over the cluster limit');
+  };
+  try {
+    const done = nextFinished(finished);
+    await workspace.run({ ...owner, toolCall: 'call-12' }, `tasks start -- echo still-ran`);
+    const task = await done;
+    assert.deepEqual([task.status, task.summary], ['passed', 'Finished: still-ran']);
+    assert.ok(warnings.some(message => /keep the computer awake: timeout over the cluster limit/.test(message)), warnings.join('\n'));
+  } finally {
+    sandbox.keepAwake = keepAwake;
+  }
 });
 
 test('tasks outside a command the workspace runs are refused', async () => {

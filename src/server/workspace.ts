@@ -50,6 +50,8 @@ export interface WorkspaceOptions {
   tasks?: Tasks;
   /** Where a computer reaches this service for `tasks` (the toolkit's KABOO_WORKSPACE_SERVICE). */
   service?: string;
+  /** Something went wrong that doesn't stop the work (a provider refusing to keep a computer awake), for the logs. */
+  onWarning?: (message: string) => void;
 }
 
 export interface Limits {
@@ -135,7 +137,7 @@ export class Workspace {
       if (sandbox) {
         await store.putComputer({ ...record, lastUsedAt: new Date() });
         // Connecting hands the computer back to its idle rule; background work in it keeps it awake.
-        if (await this.runsCommands(context.chat)) await sandbox.keepAwake?.(true);
+        if (await this.runsCommands(context.chat)) await this.awake(sandbox, true);
         return { sandbox, cold: false };
       }
     }
@@ -373,7 +375,7 @@ export class Workspace {
       await sandbox.exec(`mkdir -p ${quote(dir)}`);
       await sandbox.writeFile(`${base}.cmd`, `${command}\n`);
       await sandbox.writeFile(`${base}.run`, wrapper);
-      await sandbox.keepAwake?.(true);
+      await this.awake(sandbox, true);
       // Its own session, with nothing attached, so it outlives the command that started it.
       const started = await sandbox.exec(`setsid bash ${quote(`${base}.run`)} > /dev/null 2>&1 < /dev/null &`, { env: this.commandEnv(childToken) });
       if (started.exitCode !== 0) throw new Error(started.stderr.trim() || `exit ${started.exitCode}`);
@@ -438,9 +440,21 @@ export class Workspace {
     if (!(await this.runsCommands(task.chat, task.id))) {
       const record = await this.options.store.getComputer(task.chat);
       const sandbox = record ? await this.options.provider.connect(record.sandboxId) : null;
-      await sandbox?.keepAwake?.(false);
+      if (sandbox) await this.awake(sandbox, false);
     }
     return this.options.tasks!.finish(task.id, end);
+  }
+
+  /**
+   * Keeps a computer awake while work runs in it, or hands it back to its idle rule. A provider refusing (a lifetime
+   * over its limit, say) never stops the work: the computer may pause, and resumes with the work when next used.
+   */
+  private async awake(sandbox: Sandbox, awake: boolean): Promise<void> {
+    try {
+      await sandbox.keepAwake?.(awake);
+    } catch (error) {
+      this.options.onWarning?.(`Couldn't ${awake ? 'keep the computer awake' : 'let the computer idle'}: ${(error as Error).message}`);
+    }
   }
 
   private async runsCommands(chat: string, except?: string): Promise<boolean> {
