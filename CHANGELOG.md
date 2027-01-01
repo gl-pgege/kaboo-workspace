@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (2027-01-01)
+
+- **Preview pictures on any screen.** `previewScreenshot` takes `device` phone (390×844), tablet (834×1194), laptop
+  (1280×800), desktop (1366×900) or wide (1920×1080), and optional `width` (320–2560) and `height` (480–4000) for any
+  other size, keeping the kind's touch and browser (a 360-wide phone: `device: "phone", width: 360`). Unknown kinds
+  and sizes out of range are refused with what's allowed. `PreviewScreenshot` gains `width` and `height`.
+- **Breaking:** the `screenshot` option gets a `PreviewScreen` (`{ device, width, height }`) instead of
+  `'phone' | 'desktop'`. `previewScreen()`, `SCREENS` and the types are exported from `/artifacts`.
+
 ## 0.4.2 (2027-01-01)
 
 - **Skills can change after a computer has them.** `syncSkills` made the copy read-only folders and all, so the next
