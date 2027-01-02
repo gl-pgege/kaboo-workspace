@@ -433,13 +433,14 @@ export class Workspace {
    * The person stopped the chat: every task ends (commands are killed; server work, which can't stop mid-step,
    * ends its task, and what it finishes is never reported), no task's end is delivered, and every approved or
    * running command is stopped with its token revoked, so a command still under way can neither call back nor
-   * become a task. Returns the tasks it stopped.
+   * become a task. A command still running in the foreground is killed too, with everything it started. Returns
+   * the tasks it stopped.
    */
   async stopChat(chat: string): Promise<TaskRecord[]> {
-    await this.options.store.stopRuns(chat);
+    const running = await this.options.store.stopRuns(chat);
     const stopped = (await this.options.tasks?.stopAll(chat)) ?? [];
     const commands = stopped.filter(task => task.kind === 'command');
-    if (commands.length === 0) return stopped;
+    if (commands.length === 0 && running.length === 0) return stopped;
     const record = await this.options.store.getComputer(chat);
     const sandbox = record ? await this.options.provider.connect(record.sandboxId) : null;
     if (sandbox) {
@@ -447,6 +448,12 @@ export class Workspace {
         const pid = posix.join(this.home, 'tasks', `${task.number}.pid`);
         // The wrapper leads its own session, so the whole group ends with it, including whatever the command started.
         await sandbox.exec(`kill -TERM -- -$(cat ${quote(pid)}) 2>/dev/null; true`);
+      }
+      if (running.length > 0) {
+        // Every process of a foreground command carries its run's view list in its environment (children inherit
+        // it), so each one is found whatever it started, on any provider.
+        const marks = running.map(id => `-e ${quote(`KABOO_WORKSPACE_VIEW=/tmp/kaboo-workspace-view-${id}`)}`).join(' ');
+        await sandbox.exec(`grep -laF ${marks} /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3 | xargs -r kill -TERM 2>/dev/null; true`);
       }
       await this.awake(sandbox, false);
     }

@@ -240,6 +240,21 @@ test('stopChat kills the chat\'s commands, and a command whose caller gave up af
   assert.equal(finished.all.length, before, 'no stopped task is delivered');
 });
 
+test('stopChat kills a command still running in the foreground, with what it started', { skip: process.platform !== 'linux' && 'finds processes in /proc (computers are Linux)' }, async () => {
+  const chat = { ...owner, chat: 'chat-stop-foreground' };
+  const marker = join(realpathSync(mkdtempSync(join(new URL('../.test-computers/', import.meta.url).pathname, 'marker-'))), 'done');
+  const began = Date.now();
+  const foreground = workspace.run({ ...chat, toolCall: 'fg-1' }, `sh -c 'sleep 20 && touch ${marker}'`);
+  await new Promise(resolve => setTimeout(resolve, 500));
+
+  await workspace.stopChat(chat.chat);
+  const result = await foreground;
+
+  assert.ok(Date.now() - began < 10_000, 'the command ended when the chat stopped');
+  assert.notEqual(result.exitCode, 0);
+  assert.throws(() => readFileSync(marker), 'it never got to its next step');
+});
+
 test('tasks outside a command the workspace runs are refused', async () => {
   const response = await fetch(`http://127.0.0.1:${server.address().port}/tasks`, { headers: { authorization: 'Bearer nope' } });
   assert.equal(response.status, 401);

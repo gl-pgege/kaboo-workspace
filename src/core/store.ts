@@ -117,8 +117,11 @@ export interface WorkspaceStore {
   getScriptRunByTokenHash(tokenHash: string): Promise<ScriptRunRecord | null>;
   createScriptRun(record: ScriptRunRecord): Promise<void>;
   updateScriptRun(id: string, patch: Partial<ScriptRunRecord>): Promise<void>;
-  /** The person stopped the chat: its approved and running script runs become `stopped`, their tokens revoked. */
-  stopRuns(chat: string): Promise<void>;
+  /**
+   * The person stopped the chat: its approved and running script runs become `stopped`, their tokens revoked.
+   * Returns the ids of the runs that were running, whose processes the caller ends.
+   */
+  stopRuns(chat: string): Promise<string[]>;
 
   createApproval(record: ApprovalRecord): Promise<void>;
   getApproval(id: string): Promise<ApprovalRecord | null>;
@@ -217,11 +220,14 @@ export class MemoryStore implements WorkspaceStore {
   }
   async stopRuns(chat: string) {
     const now = new Date();
+    const running: string[] = [];
     for (const [id, run] of this.runs) {
       if (run.chat === chat && (run.status === 'approved' || run.status === 'running')) {
+        if (run.status === 'running') running.push(id);
         this.runs.set(id, { ...run, status: 'stopped', tokenHash: undefined, finishedAt: now });
       }
     }
+    return running;
   }
   async createApproval(record: ApprovalRecord) {
     this.approvals.set(record.id, { ...record });

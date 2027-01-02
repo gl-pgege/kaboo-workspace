@@ -195,10 +195,14 @@ export class SqlStore implements WorkspaceStore {
     if (statement) await this.query(...statement);
   }
   async stopRuns(chat: string) {
-    await this.query(
-      `update kw_script_run set status = 'stopped', token_hash = null, finished_at = $2 where chat = $1 and status in ('approved', 'running')`,
+    // The old status comes from the row as it was before the update (a self-join on the same snapshot).
+    const rows = await this.query(
+      `update kw_script_run r set status = 'stopped', token_hash = null, finished_at = $2
+         from kw_script_run before where before.id = r.id and r.chat = $1 and r.status in ('approved', 'running')
+         returning r.id, before.status as was`,
       [chat, new Date()],
     );
+    return rows.filter(row => row.was === 'running').map(row => String(row.id));
   }
 
   async createApproval(record: ApprovalRecord) {

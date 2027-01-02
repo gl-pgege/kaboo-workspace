@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 (2027-01-02)
+
+- **Stop kills a command still running in the foreground**, with everything it started. `stopChat` ended background
+  tasks and revoked a running command's token, but the command itself ran on (a `sleep 45 && touch` still touched).
+  Its processes are found by the run's marker in their environment (`/proc/*/environ`; children inherit it), on any
+  provider. `WorkspaceStore.stopRuns` returns the ids of the runs that were running.
+
 ## 0.6.0 (2027-01-02)
 
 - **Stop reaches everything a chat started.** `workspace.stopChat(chat)` ends every running task of the chat as
