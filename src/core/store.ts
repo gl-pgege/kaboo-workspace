@@ -16,7 +16,8 @@ export interface ComputerRecord {
   lastUsedAt: Date;
 }
 
-export type ScriptRunStatus = 'awaiting-approval' | 'approved' | 'declined' | 'running' | 'finished';
+/** `stopped`: the person stopped the chat while the run was approved or running; it must not run, or report, again. */
+export type ScriptRunStatus = 'awaiting-approval' | 'approved' | 'declined' | 'running' | 'finished' | 'stopped';
 
 export interface ScriptRunRecord {
   id: string;
@@ -116,6 +117,8 @@ export interface WorkspaceStore {
   getScriptRunByTokenHash(tokenHash: string): Promise<ScriptRunRecord | null>;
   createScriptRun(record: ScriptRunRecord): Promise<void>;
   updateScriptRun(id: string, patch: Partial<ScriptRunRecord>): Promise<void>;
+  /** The person stopped the chat: its approved and running script runs become `stopped`, their tokens revoked. */
+  stopRuns(chat: string): Promise<void>;
 
   createApproval(record: ApprovalRecord): Promise<void>;
   getApproval(id: string): Promise<ApprovalRecord | null>;
@@ -211,6 +214,14 @@ export class MemoryStore implements WorkspaceStore {
   async updateScriptRun(id: string, patch: Partial<ScriptRunRecord>) {
     const run = this.runs.get(id);
     if (run) this.runs.set(id, { ...run, ...patch });
+  }
+  async stopRuns(chat: string) {
+    const now = new Date();
+    for (const [id, run] of this.runs) {
+      if (run.chat === chat && (run.status === 'approved' || run.status === 'running')) {
+        this.runs.set(id, { ...run, status: 'stopped', tokenHash: undefined, finishedAt: now });
+      }
+    }
   }
   async createApproval(record: ApprovalRecord) {
     this.approvals.set(record.id, { ...record });

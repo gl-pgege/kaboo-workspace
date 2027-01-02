@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 (2027-01-02)
+
+- **Stop reaches everything a chat started.** `workspace.stopChat(chat)` ends every running task of the chat as
+  stopped without delivering any of those ends (so nothing starts another turn), kills its commands, and stops its
+  approved or running commands with their tokens revoked (a command whose caller gave up after the stop never becomes
+  a task; calling its tool call again is refused). `Tasks.stopAll(chat)` is the task half.
+- **Stores:** `WorkspaceStore` gains `stopRuns(chat)`, and `ScriptRunStatus` gains `stopped`. A custom store must
+  implement it (the memory and SQL stores do; no schema change).
+
 ## 0.5.1 (2027-01-01)
 
 - **`tasks start` says what happens next:** after `task <n> started`, a line that the result is delivered by itself

@@ -194,6 +194,12 @@ export class SqlStore implements WorkspaceStore {
     const statement = update('kw_script_run', RUN_COLUMNS, id, patch as Record<string, unknown>);
     if (statement) await this.query(...statement);
   }
+  async stopRuns(chat: string) {
+    await this.query(
+      `update kw_script_run set status = 'stopped', token_hash = null, finished_at = $2 where chat = $1 and status in ('approved', 'running')`,
+      [chat, new Date()],
+    );
+  }
 
   async createApproval(record: ApprovalRecord) {
     await this.query(...insert('kw_approval', APPROVAL_COLUMNS, record as unknown as Record<string, unknown>));

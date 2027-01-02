@@ -93,6 +93,7 @@ test('tasks start is read through: what it runs is checked like any command', as
 let server;
 let workspace;
 let provider;
+let sharedTasks;
 const finished = { waiters: [], all: [] };
 const warnings = [];
 
@@ -112,6 +113,7 @@ before(async () => {
       finished.waiters.shift()?.(task);
     },
   });
+  sharedTasks = tasks;
   let handle = () => undefined;
   server = createServer((request, response) => handle(request, response));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -202,6 +204,40 @@ test('a provider refusing to keep the computer awake never stops the work', asyn
   } finally {
     sandbox.keepAwake = keepAwake;
   }
+});
+
+test('stopping a chat ends every task without delivering any end', async () => {
+  const ended = [];
+  const store = new MemoryStore();
+  const tasks = new Tasks({ store, onFinished: task => ended.push(task) });
+  const checks = await tasks.start(owner, { kind: 'checks', label: 'Checking draft 3' });
+  const other = await tasks.start({ ...owner, chat: 'chat-2' }, { kind: 'checks', label: 'Elsewhere' });
+  const stopped = await tasks.stopAll(owner.chat);
+  assert.deepEqual(stopped.map(task => [task.id, task.status]), [[checks.task.id, 'stopped']]);
+  // Work that finishes later finds its task ended and delivers nothing.
+  assert.equal(await tasks.finish(checks.task.id, { status: 'passed' }), null);
+  assert.deepEqual(ended, []);
+  assert.deepEqual(await store.undeliveredTasks(), []);
+  assert.equal((await tasks.list('chat-2', { running: true }))[0].id, other.task.id);
+});
+
+test('stopChat kills the chat\'s commands, and a command whose caller gave up after the stop never becomes a task', async () => {
+  const chat = { ...owner, chat: 'chat-stop' };
+  const started = await workspace.run({ ...chat, toolCall: 'stop-1' }, `tasks start --label "Sleeping" -- sh -c 'sleep 30'`);
+  const number = Number(/task (\d+) started/.exec(started.output)[1]);
+  const caller = new AbortController();
+  const foreground = workspace.run({ ...chat, toolCall: 'stop-2' }, 'sleep 1; echo late', undefined, caller.signal);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const before = finished.all.length;
+
+  const stopped = await workspace.stopChat(chat.chat);
+  caller.abort();
+  await foreground;
+
+  assert.deepEqual(stopped.map(task => [task.number, task.status]), [[number, 'stopped']]);
+  const listed = await sharedTasks.list(chat.chat);
+  assert.deepEqual(listed.map(task => task.status), ['stopped']);
+  assert.equal(finished.all.length, before, 'no stopped task is delivered');
 });
 
 test('tasks outside a command the workspace runs are refused', async () => {

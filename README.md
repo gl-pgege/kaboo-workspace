@@ -36,6 +36,10 @@ start-up, so write it idempotently.
   carries on as a task.
 - **Computers stay awake** while a started command runs in them (`Sandbox.keepAwake`; E2B otherwise pauses a sandbox a
   set time after it was last connected to). A computer the provider lost closes its running commands as couldn't run.
+- **Stopping a chat:** `workspace.stopChat(chat)` is the person's Stop. Every running task ends as stopped (commands
+  are killed; server work finishes its step but its task is already ended, so it reports nothing), no stopped task's
+  end is delivered, and the chat's approved or running commands are stopped with their tokens revoked: a command still
+  under way can't call the product, can't become a task, and a repeat of its tool call is refused.
 - Mount `tasksHandler(workspace)` where computers reach the service, and pass that address as `service`.
 
 ## How a product uses it

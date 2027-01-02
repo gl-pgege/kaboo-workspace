@@ -198,6 +198,7 @@ export class Workspace {
     let record = await store.getScriptRunByToolCall(context.toolCall);
     if (record) {
       if (record.status === 'running' || record.status === 'finished') return { kind: 'refused', label, message: 'This tool call already ran; run the command again in a new call.' };
+      if (record.status === 'stopped') return { kind: 'refused', label, message: 'The person stopped the chat, so this did not run.' };
       if (record.scriptHash !== scriptHash) return { kind: 'refused', label, message: 'The script changed after it was shown for approval; run it again to ask about the new version.' };
       if (record.status === 'awaiting-approval' && record.approvalId) {
         const approval = await this.approvals.get(record.approvalId);
@@ -282,9 +283,11 @@ export class Workspace {
     let adopted: Promise<TaskRecord | null> = Promise.resolve(null);
     const adopt = () => {
       if (!this.options.tasks) return;
-      adopted = this.options.tasks
-        .start(context, { kind: 'command', label, scriptRun: record.id, command })
-        .then(started => started.task)
+      const tasks = this.options.tasks;
+      adopted = store
+        .getScriptRunByToolCall(record.toolCall)
+        // A run the person stopped never becomes a task: its result must not start another turn.
+        .then(current => (current?.status === 'stopped' ? null : tasks.start(context, { kind: 'command', label, scriptRun: record.id, command }).then(started => started.task)))
         .catch(() => null);
     };
     if (signal?.aborted) adopt();
@@ -302,7 +305,10 @@ export class Workspace {
       marks.exec = lap();
     } finally {
       signal?.removeEventListener('abort', adopt);
-      await store.updateScriptRun(record.id, { status: 'finished', tokenHash: undefined, finishedAt: new Date() });
+      // A run the person stopped keeps saying so.
+      if ((await store.getScriptRunByToolCall(record.toolCall))?.status !== 'stopped') {
+        await store.updateScriptRun(record.id, { status: 'finished', tokenHash: undefined, finishedAt: new Date() });
+      }
     }
     const full = [result.stdout, result.stderr].filter(text => text.trim()).join(result.stdout.endsWith('\n') ? '' : '\n');
     const task = await adopted;
@@ -421,6 +427,30 @@ export class Workspace {
     await sandbox.exec(`kill -TERM -- -$(cat ${quote(pid)}) 2>/dev/null; true`);
     const stopped = await this.endCommand(task, task.scriptRun, { status: 'stopped', summary: 'Stopped.' });
     return { task: stopped ?? task };
+  }
+
+  /**
+   * The person stopped the chat: every task ends (commands are killed; server work, which can't stop mid-step,
+   * ends its task, and what it finishes is never reported), no task's end is delivered, and every approved or
+   * running command is stopped with its token revoked, so a command still under way can neither call back nor
+   * become a task. Returns the tasks it stopped.
+   */
+  async stopChat(chat: string): Promise<TaskRecord[]> {
+    await this.options.store.stopRuns(chat);
+    const stopped = (await this.options.tasks?.stopAll(chat)) ?? [];
+    const commands = stopped.filter(task => task.kind === 'command');
+    if (commands.length === 0) return stopped;
+    const record = await this.options.store.getComputer(chat);
+    const sandbox = record ? await this.options.provider.connect(record.sandboxId) : null;
+    if (sandbox) {
+      for (const task of commands) {
+        const pid = posix.join(this.home, 'tasks', `${task.number}.pid`);
+        // The wrapper leads its own session, so the whole group ends with it, including whatever the command started.
+        await sandbox.exec(`kill -TERM -- -$(cat ${quote(pid)}) 2>/dev/null; true`);
+      }
+      await this.awake(sandbox, false);
+    }
+    return stopped;
   }
 
   /** The calling command's chat's tasks, for `tasks`. */

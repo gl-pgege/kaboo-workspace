@@ -76,6 +76,22 @@ export class Tasks {
   }
 
   /**
+   * The person stopped the chat: every running task ends as stopped, and none of those ends is delivered, so
+   * nothing starts another turn (the chat knows it stopped them). Work still under way finds its task ended when
+   * it reports, so it delivers nothing either. Returns the tasks it stopped, for the caller to end their work.
+   */
+  async stopAll(chat: string, summary = 'Stopped by the person.'): Promise<TaskRecord[]> {
+    const stopped: TaskRecord[] = [];
+    for (const task of await this.options.store.tasks(chat, { running: true })) {
+      const finished = await this.options.store.finishTask(task.id, { status: 'stopped', summary });
+      if (!finished) continue;
+      await this.options.store.markTaskDelivered(finished.id);
+      stopped.push(finished);
+    }
+    return stopped;
+  }
+
+  /**
    * After a restart: tells the product about tasks that ended but weren't delivered, and hands every running task to
    * `resume`, which returns the work to run it again (server work whose results are kept, such as checks) or `null`
    * to leave it (a command in a computer reports its own end).
